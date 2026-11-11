@@ -87,7 +87,7 @@ def package(path: PathArg = Path("."), targets: TargetsOpt = None, verbose: Verb
     """Resolve dependências e gera os pacotes."""
     p = _open(path, verbose)
     chosen, _ = _targets(p, targets)
-    _guard(lambda: pipeline.package(p, chosen, pipeline.target_images(p, chosen)))
+    _guard(lambda: pipeline.package(p, pipeline.target_images(p, chosen)))
 
 
 @app.command()
@@ -95,7 +95,7 @@ def test(path: PathArg = Path("."), targets: TargetsOpt = None, verbose: Verbose
     """Instala e testa os pacotes já gerados em cada alvo."""
     p = _open(path, verbose)
     chosen, skipped = _targets(p, targets)
-    report = _guard(lambda: pipeline.test(p, chosen, pipeline.target_images(p, chosen), skipped))
+    report = _guard(lambda: pipeline.test(p, pipeline.target_images(p, chosen), skipped))
     raise typer.Exit(0 if pipeline.all_ok(report) else 1)
 
 
@@ -108,8 +108,8 @@ def run(path: PathArg = Path("."), targets: TargetsOpt = None, verbose: VerboseO
     def go():
         pipeline.build(p)
         images = pipeline.target_images(p, chosen)
-        pipeline.package(p, chosen, images)
-        return pipeline.test(p, chosen, images, skipped)
+        pipeline.package(p, images)
+        return pipeline.test(p, images, skipped)
 
     report = _guard(go)
     raise typer.Exit(0 if pipeline.all_ok(report) else 1)

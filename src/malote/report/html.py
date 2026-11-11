@@ -6,7 +6,7 @@ from pathlib import Path
 
 from jinja2 import Environment, PackageLoader
 
-STEPS = ["instalação", "binário", "ldd", "desktop", "smoke", "tela", "visual", "remoção"]
+STEPS = ["imagem", "instalação", "binário", "ldd", "desktop", "smoke", "tela", "visual", "remoção"]
 
 
 def write(report_dir: Path, data: dict) -> Path:

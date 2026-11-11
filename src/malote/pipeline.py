@@ -12,7 +12,7 @@ from .deps import elf, resolver
 from .packaging import desktop, nfpm
 from .report import html
 from .targets.registry import Target, get
-from .testing.runner import TargetResult, run_target
+from .testing.runner import Step, TargetResult, run_target
 from .vision.compare import compare
 
 Log = Callable[[str], None]
@@ -90,19 +90,41 @@ def build(p: Project) -> Path:
     return p.stage
 
 
-def target_images(p: Project, targets: list[Target]) -> dict[str, str]:
+@dataclass
+class Images:
+    ready: list[Target]
+    tags: dict[str, str]
+    failed: dict[str, str]  # alvo -> log do build da imagem
+
+
+def target_images(p: Project, targets: list[Target]) -> Images:
     p.log(f"[imagens] preparando {', '.join(t.name for t in targets)}")
+
+    def one(t: Target) -> str | Exception:
+        try:
+            return podman.ensure_image(f"target-{t.name}", t.containerfile(), verbose=p.verbose)
+        except podman.PodmanError as e:
+            return e
+
     with ThreadPoolExecutor(max_workers=p.m.targets.parallel) as ex:
-        tags = ex.map(lambda t: podman.ensure_image(f"target-{t.name}", t.containerfile(), verbose=p.verbose), targets)
-        return dict(zip((t.name for t in targets), tags))
+        out = Images([], {}, {})
+        for t, tag in zip(targets, ex.map(one, targets)):
+            if isinstance(tag, Exception):
+                out.failed[t.name] = str(tag)[-4000:]
+                p.log(f"[imagens] {t.name}: FALHOU, alvo será marcado como falha")
+            else:
+                out.ready.append(t)
+                out.tags[t.name] = tag
+    return out
 
 
-def package(p: Project, targets: list[Target], images: dict[str, str]) -> dict[str, Path]:
+def package(p: Project, images: Images) -> dict[str, Path]:
+    targets = images.ready
     if not p.stage.exists():
         raise FileNotFoundError("nada compilado ainda; rode `malote build` antes")
     scan = elf.scan(p.stage)
     p.log(f"[deps] {len(scan.external)} bibliotecas externas: {', '.join(sorted(scan.external)) or '-'}")
-    res = resolver.resolve(p.m, scan.external, targets, images)
+    res = resolver.resolve(p.m, scan.external, targets, images.tags)
     (p.work / "deps.json").write_text(json.dumps({"depends": res.depends, "unresolved": res.unresolved}, indent=2))
     for t, sos in res.unresolved.items():
         p.log(f"[deps] aviso: {t} sem pacote para {', '.join(sos)}")
@@ -114,7 +136,7 @@ def package(p: Project, targets: list[Target], images: dict[str, str]) -> dict[s
     return pkgs
 
 
-def test(p: Project, targets: list[Target], images: dict[str, str], skipped: dict[str, str]) -> Path:
+def test(p: Project, images: Images, skipped: dict[str, str]) -> Path:
     shots = p.report_dir / "shots"
     if p.report_dir.exists():
         shutil.rmtree(p.report_dir)
@@ -126,12 +148,13 @@ def test(p: Project, targets: list[Target], images: dict[str, str], skipped: dic
         if not pkg.exists():
             return TargetResult(t.name, None)
         p.log(f"[teste] {t.name}: iniciando")
-        r = run_target(t, images[t.name], pkg, p.m, launch, shots)
+        r = run_target(t, images.tags[t.name], pkg, p.m, launch, shots)
         p.log(f"[teste] {t.name}: {'ok' if r.ok else 'FALHOU'}")
         return r
 
     with ThreadPoolExecutor(max_workers=p.m.targets.parallel) as ex:
-        results = list(ex.map(one, targets))
+        results = list(ex.map(one, images.ready))
+    results += [TargetResult(name, None, [Step("imagem", "fail", log)]) for name, log in images.failed.items()]
 
     ref_name = p.m.targets.reference_target
     ref = next((r for r in results if r.target == ref_name and r.screenshot), None)
