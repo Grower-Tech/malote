@@ -6,7 +6,19 @@ Xvfb :99 -screen 0 "${SIZE}x24" -nolisten tcp >/tmp/xvfb.log 2>&1 &
 export DISPLAY=:99
 for _ in $(seq 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
 if ! xdpyinfo >/dev/null 2>&1; then echo "Xvfb não subiu"; cat /tmp/xvfb.log; exit 3; fi
-openbox >/tmp/openbox.log 2>&1 &
+# sem decoração e fixo em (0,0): a barra de título usa a fonte da distro e deslocaria a janela inteira
+cat > /tmp/openbox-rc.xml <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <applications>
+    <application class="*">
+      <decor>no</decor>
+      <position force="yes"><x>0</x><y>0</y></position>
+    </application>
+  </applications>
+</openbox_config>
+EOF
+openbox --config-file /tmp/openbox-rc.xml >/tmp/openbox.log 2>&1 &
 sleep 0.5
 
 # renderização por software e ambiente fixo pra screenshots reprodutíveis entre distros
