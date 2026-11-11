@@ -1,0 +1,31 @@
+[app]
+name = "rust-hello"
+version = "0.1.0"
+summary = "Exemplo Rust + egui"
+license = "MIT"
+maintainer = "Empacotador <dev@example.com>"
+adapter = "rust"
+gui = true
+
+[formats]
+enabled = ["deb", "rpm", "archlinux"]
+
+[targets]
+list = ["debian-12", "debian-13", "ubuntu-24.04", "fedora-44", "opensuse-tw", "arch"]
+reference = "debian-12"
+
+[test]
+smoke = ["rust-hello --version"]
+startup_wait = 5
+screenshot_size = "800x500"
+
+# winit e glutin carregam X11/GL via dlopen: não aparecem no ELF
+[deps.overrides.deb]
+extra = ["libx11-6", "libx11-xcb1", "libxcursor1", "libxrandr2", "libxi6", "libxkbcommon-x11-0", "libgl1", "libegl1"]
+
+[deps.overrides.rpm]
+extra = ["libX11.so.6()(64bit)", "libX11-xcb.so.1()(64bit)", "libXcursor.so.1()(64bit)", "libXrandr.so.2()(64bit)",
+         "libXi.so.6()(64bit)", "libxkbcommon-x11.so.0()(64bit)", "libGL.so.1()(64bit)", "libEGL.so.1()(64bit)"]
+
+[deps.overrides.archlinux]
+extra = ["libx11", "libxcursor", "libxrandr", "libxi", "libxkbcommon-x11", "libglvnd"]

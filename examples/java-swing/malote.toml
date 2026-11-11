@@ -1,0 +1,14 @@
+[app]
+name = "java-hello"
+version = "0.1.0"
+summary = "Exemplo Java + Swing"
+maintainer = "Empacotador <dev@example.com>"
+adapter = "java"
+gui = true
+
+[targets]
+list = ["debian-12", "debian-13", "ubuntu-24.04", "fedora-44", "opensuse-tw", "arch"]
+
+[test]
+smoke = ["java-hello --version"]
+screenshot_size = "800x500"

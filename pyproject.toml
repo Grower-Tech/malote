@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "malote"
+version = "0.1.0"
+description = "Compila, empacota e testa apps em várias distros Linux usando podman, com validação visual de telas."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = [
+  "typer>=0.12",
+  "pydantic>=2.6",
+  "jinja2>=3.1",
+  "pyelftools>=0.31",
+  "pillow>=10",
+  "scikit-image>=0.22",
+  "imagehash>=4.3",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+malote = "malote.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+malote = [
+  "images/targets/*.Containerfile",
+  "images/builders/*.Containerfile",
+  "testing/in_container/*.sh",
+  "report/templates/*.j2",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

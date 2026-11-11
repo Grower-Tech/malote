@@ -1,0 +1,17 @@
+[app]
+name = "py-hello"
+version = "0.1.0"
+summary = "Exemplo Python + PySide6"
+maintainer = "Empacotador <dev@example.com>"
+adapter = "python"
+gui = true
+
+[build]
+entry = "main.py"
+
+[targets]
+list = ["debian-12", "debian-13", "ubuntu-24.04", "fedora-44", "opensuse-tw", "arch"]
+
+[test]
+smoke = ["py-hello --version"]
+screenshot_size = "800x500"

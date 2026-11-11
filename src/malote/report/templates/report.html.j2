@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ app.name }} {{ app.version }} · malote</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --surface: #fff; --text: #1c1c1a; --muted: #6b6b66; --line: #e2e2dd;
+    --ok: #1f7a4d; --ok-bg: #e3f3ea; --fail: #b3261e; --fail-bg: #fbe5e3; --skip: #8a8a84; --skip-bg: #efefeb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141413; --surface: #1d1d1b; --text: #ecece8; --muted: #9a9a94; --line: #2e2e2b;
+      --ok: #5fcf94; --ok-bg: #173325; --fail: #ff8a80; --fail-bg: #3b1a18; --skip: #8a8a84; --skip-bg: #262624;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px 16px 64px; background: var(--bg); color: var(--text);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1200px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 40px 0 12px; }
+  .meta { color: var(--muted); font-size: 13px; }
+  .summary { display: flex; gap: 12px; flex-wrap: wrap; margin: 20px 0; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; min-width: 140px; }
+  .card b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px; font-weight: 600; }
+  .ok { color: var(--ok); background: var(--ok-bg); }
+  .fail { color: var(--fail); background: var(--fail-bg); }
+  .skip { color: var(--skip); background: var(--skip-bg); }
+  details { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; }
+  summary { cursor: pointer; padding: 10px 14px; font-weight: 600; }
+  pre { margin: 0; padding: 12px 14px; overflow-x: auto; font: 12px/1.45 ui-monospace, monospace; border-top: 1px solid var(--line); max-height: 360px; }
+  .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+  figure { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  figure img { width: 100%; display: block; border-radius: 4px; }
+  figcaption { font-size: 13px; padding: 6px 2px 0; color: var(--muted); }
+  ul.warn { margin: 0; padding-left: 20px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>{{ app.name }} {{ app.version }}</h1>
+  <div class="meta">adapter {{ adapter }} · referência {{ reference }} · gerado em {{ generated }}</div>
+
+  {% set passed = results | selectattr("ok") | list | length %}
+  <div class="summary">
+    <div class="card"><b>{{ passed }}/{{ results | length }}</b>alvos sem falha</div>
+    <div class="card"><b>{{ packages | length }}</b>pacotes gerados</div>
+    <div class="card"><b>{{ skipped | length }}</b>alvos pulados</div>
+  </div>
+
+  <div class="scroll">
+  <table>
+    <tr><th>alvo</th>{% for s in step_names %}<th>{{ s }}</th>{% endfor %}</tr>
+    {% for r in results %}
+    {% set by = r.by_step %}
+    <tr>
+      <td><b>{{ r.target }}</b></td>
+      {% for s in step_names %}
+        {% if s == "visual" %}
+          {% if r.visual %}<td><span class="pill {{ 'ok' if r.visual.passed else 'fail' }}">{{ r.visual.ssim }}</span></td>
+          {% else %}<td><span class="pill skip">–</span></td>{% endif %}
+        {% elif s in by %}<td><span class="pill {{ by[s].status }}">{{ by[s].status }}</span></td>
+        {% else %}<td><span class="pill skip">–</span></td>{% endif %}
+      {% endfor %}
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+
+  {% if skipped %}
+  <h2>Alvos pulados</h2>
+  <ul class="warn">{% for t, why in skipped.items() %}<li><b>{{ t }}</b>: {{ why }}</li>{% endfor %}</ul>
+  {% endif %}
+
+  {% if unresolved %}
+  <h2>Bibliotecas sem pacote encontrado</h2>
+  <ul class="warn">{% for t, sos in unresolved.items() %}<li><b>{{ t }}</b>: {{ sos | join(", ") }}</li>{% endfor %}</ul>
+  {% endif %}
+
+  <h2>Telas</h2>
+  <div class="shots">
+    {% for r in results if r.screenshot %}
+    <figure>
+      <img src="shots/{{ r.screenshot }}" alt="tela em {{ r.target }}" loading="lazy">
+      <figcaption>{{ r.target }}{% if r.target == reference %} (referência){% elif r.visual %} · SSIM {{ r.visual.ssim }} · pHash Δ{{ r.visual.phash_distance }}{% if r.visual.note %} · {{ r.visual.note }}{% endif %}{% endif %}</figcaption>
+    </figure>
+    {% if r.visual and r.visual.diff_image %}
+    <figure>
+      <img src="shots/{{ r.visual.diff_image }}" alt="diferenças em {{ r.target }}" loading="lazy">
+      <figcaption>{{ r.target }} · diferenças em vermelho ({{ (r.visual.changed_ratio * 100) | round(1) }}% dos pixels)</figcaption>
+    </figure>
+    {% endif %}
+    {% endfor %}
+  </div>
+
+  <h2>Dependências declaradas</h2>
+  {% for fmt, deps in depends.items() %}
+  <details><summary>{{ fmt }} ({{ deps | length }})</summary><pre>{{ deps | join("\n") }}</pre></details>
+  {% endfor %}
+
+  <h2>Logs</h2>
+  {% for r in results %}
+  <details {% if not r.ok %}open{% endif %}>
+    <summary>{{ r.target }} · {{ r.package }}</summary>
+    {% for st in r.steps if st.log %}
+    <pre><b>[{{ st.name }} · {{ st.status }} · {{ st.seconds }}s]</b>
+{{ st.log }}</pre>
+    {% endfor %}
+  </details>
+  {% endfor %}
+</main>
+</body>
+</html>

@@ -1,0 +1,15 @@
+[app]
+name = "flutter-hello"
+binary = "flutter_hello"
+version = "0.1.0"
+summary = "Exemplo Flutter"
+maintainer = "Empacotador <dev@example.com>"
+adapter = "flutter"
+gui = true
+
+[targets]
+list = ["debian-12", "debian-13", "ubuntu-24.04", "fedora-44", "opensuse-tw", "arch"]
+reference = "ubuntu-24.04"
+
+[test]
+screenshot_size = "800x500"

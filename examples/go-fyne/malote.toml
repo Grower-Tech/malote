@@ -1,0 +1,14 @@
+[app]
+name = "go-hello"
+version = "0.1.0"
+summary = "Exemplo Go + Fyne"
+maintainer = "Empacotador <dev@example.com>"
+adapter = "go"
+gui = true
+
+[targets]
+list = ["debian-12", "debian-13", "ubuntu-24.04", "fedora-44", "opensuse-tw", "arch"]
+
+[test]
+smoke = ["go-hello --version"]
+screenshot_size = "800x500"
