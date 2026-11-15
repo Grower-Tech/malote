@@ -5,7 +5,7 @@ from malote.manifest import MANIFEST_NAME
 
 
 def project(tmp_path, toml):
-    (tmp_path / MANIFEST_NAME).write_text(toml)
+    (tmp_path / MANIFEST_NAME).write_text(toml, encoding="utf-8")
     (tmp_path / "Cargo.toml").touch()
     return pipeline.Project.open(tmp_path, log=lambda _: None)
 
@@ -41,7 +41,7 @@ def test_unknown_target(tmp_path):
 
 
 def test_prebuilt_skips_adapter_detection(tmp_path):
-    (tmp_path / MANIFEST_NAME).write_text('[app]\nname = "a"\nversion = "1"\n[linux]\ninput = "prebuilt"\nprebuilt = "x"\n')
+    (tmp_path / MANIFEST_NAME).write_text('[app]\nname = "a"\nversion = "1"\n[linux]\ninput = "prebuilt"\nprebuilt = "x"\n', encoding="utf-8")
     p = pipeline.Project.open(tmp_path, log=lambda _: None)
     assert p.adapter is None and p.adapter_name == "prebuilt"
 
@@ -51,7 +51,7 @@ def test_prebuilt_build_without_podman(tmp_path, monkeypatch):
     (tmp_path / "out").mkdir()
     (tmp_path / "out/a").write_bytes(b"\x7fELF")
     (tmp_path / MANIFEST_NAME).write_text(
-        '[app]\nname = "a"\nversion = "1"\ngui = true\n[linux]\ninput = "prebuilt"\nprebuilt = "out/a"\n')
+        '[app]\nname = "a"\nversion = "1"\ngui = true\n[linux]\ninput = "prebuilt"\nprebuilt = "out/a"\n', encoding="utf-8")
     p = pipeline.Project.open(tmp_path, log=lambda _: None)
     stage = pipeline.build(p)
     assert (stage / "usr/bin/a").exists()

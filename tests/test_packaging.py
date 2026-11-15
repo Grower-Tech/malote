@@ -17,10 +17,10 @@ def make_stage(tmp_path):
     stage = tmp_path / "stage"
     (stage / "usr/bin").mkdir(parents=True)
     exe = stage / "usr/bin/demo"
-    exe.write_text("#!/bin/sh\n")
+    exe.write_text("#!/bin/sh\n", encoding="utf-8")
     exe.chmod(0o755)
     (stage / "usr/lib/demo").mkdir(parents=True)
-    (stage / "usr/lib/demo/libx.so.1.0").write_text("")
+    (stage / "usr/lib/demo/libx.so.1.0").write_text("", encoding="utf-8")
     os.symlink("libx.so.1.0", stage / "usr/lib/demo/libx.so.1")
     return stage
 
@@ -45,7 +45,7 @@ def test_config_overrides(tmp_path):
 def test_desktop_generated(tmp_path):
     stage = make_stage(tmp_path)
     desktop.finalize(tmp_path, stage, manifest(summary="oi"))
-    text = (stage / "usr/share/applications/demo.desktop").read_text()
+    text = (stage / "usr/share/applications/demo.desktop").read_text(encoding="utf-8")
     assert "Exec=demo" in text and "Comment=oi" in text and "Icon=" not in text
     assert desktop.launch_command(stage, manifest()) == "demo"
 
@@ -55,7 +55,7 @@ def test_desktop_existing_kept_and_field_codes(tmp_path):
     stage = make_stage(tmp_path)
     apps = stage / "usr/share/applications"
     apps.mkdir(parents=True)
-    (apps / "custom.desktop").write_text("[Desktop Entry]\nExec=demo --flag %U\n")
+    (apps / "custom.desktop").write_text("[Desktop Entry]\nExec=demo --flag %U\n", encoding="utf-8")
     desktop.finalize(tmp_path, stage, manifest())
     assert [p.name for p in apps.iterdir()] == ["custom.desktop"]
     assert desktop.launch_command(stage, manifest()) == "demo --flag"
@@ -64,10 +64,10 @@ def test_desktop_existing_kept_and_field_codes(tmp_path):
 @posix_only
 def test_icon_installed(tmp_path):
     stage = make_stage(tmp_path)
-    (tmp_path / "icon.svg").write_text("<svg/>")
+    (tmp_path / "icon.svg").write_text("<svg/>", encoding="utf-8")
     desktop.finalize(tmp_path, stage, manifest(icon="icon.svg"))
     assert (stage / "usr/share/icons/hicolor/scalable/apps/demo.svg").exists()
-    assert "Icon=demo" in (stage / "usr/share/applications/demo.desktop").read_text()
+    assert "Icon=demo" in (stage / "usr/share/applications/demo.desktop").read_text(encoding="utf-8")
 
 
 def test_file_mode_without_posix(tmp_path):

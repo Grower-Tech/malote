@@ -22,7 +22,7 @@ def test_single_binary(tmp_path):
 
 def test_fhs_root(tmp_path):
     (tmp_path / "root/usr/share/demo").mkdir(parents=True)
-    (tmp_path / "root/usr/share/demo/data.txt").write_text("x")
+    (tmp_path / "root/usr/share/demo/data.txt").write_text("x", encoding="utf-8")
     stage = tmp_path / "stage"
     assert prebuilt.stage(tmp_path, "root", stage, manifest()) == "raiz FHS"
     assert (stage / "usr/share/demo/data.txt").exists()

@@ -22,7 +22,7 @@ def test_scan_real_binary(tmp_path):
 def test_bundled_libs_not_external(tmp_path):
     stage = tmp_path / "stage"
     (stage / "usr/lib/app").mkdir(parents=True)
-    (stage / "usr/lib/app/libbundled.so.1").write_text("")
+    (stage / "usr/lib/app/libbundled.so.1").write_text("", encoding="utf-8")
     scan = elf.ElfScan(needed={"libbundled.so.1", "libc.so.6"}, provided={"libbundled.so.1"})
     assert scan.external == {"libc.so.6"}
     assert "libbundled.so.1" in elf.scan(stage).provided

@@ -22,6 +22,6 @@ def test_report_renders(tmp_path):
         "unresolved": {},
     }
     out = html.write(tmp_path, data)
-    page = out.read_text()
+    page = out.read_text(encoding="utf-8")
     assert "1/2" in page and "fedora-44.diff.png" in page and "libfoo.so.1 =&gt; not found" in page
-    assert json.loads((tmp_path / "results.json").read_text())["adapter"] == "rust"
+    assert json.loads((tmp_path / "results.json").read_text(encoding="utf-8"))["adapter"] == "rust"

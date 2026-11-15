@@ -5,7 +5,7 @@ from malote import manifest
 
 
 def write(tmp_path, text):
-    (tmp_path / manifest.MANIFEST_NAME).write_text(text)
+    (tmp_path / manifest.MANIFEST_NAME).write_text(text, encoding="utf-8")
     return tmp_path
 
 
