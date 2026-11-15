@@ -10,7 +10,7 @@ gui = true
 entry = "main.py"
 
 [targets]
-list = ["debian-12", "debian-13", "ubuntu-24.04", "fedora-44", "opensuse-tw", "arch"]
+linux = ["debian-12", "debian-13", "ubuntu-24.04", "fedora-44", "opensuse-tw", "arch"]
 
 [test]
 smoke = ["py-hello --version"]

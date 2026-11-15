@@ -12,13 +12,45 @@ def write(tmp_path, text):
 def test_minimal(tmp_path):
     m = manifest.load(write(tmp_path, '[app]\nname = "foo"\nversion = "1.0"\n'))
     assert m.app.exe == "foo"
-    assert m.targets.reference_target == m.targets.names[0]
+    assert m.app.platforms == ["linux"]
+    assert m.targets.for_platform("linux") == ["debian-12", "fedora-44"]
+    assert m.targets.reference_for("linux") == "debian-12"
+    assert m.linux.input == "source"
     assert m.formats.enabled == ["deb", "rpm", "archlinux"]
 
 
 def test_targets_alias(tmp_path):
     m = manifest.load(write(tmp_path, '[app]\nname = "foo"\nversion = "1"\n[targets]\nlist = ["arch"]\n'))
-    assert m.targets.names == ["arch"]
+    assert m.targets.for_platform("linux") == ["arch"]
+    assert m.targets.reference_for("linux") == "arch"
+
+
+def test_targets_per_platform(tmp_path):
+    m = manifest.load(write(tmp_path, """
+[app]
+name = "foo"
+version = "1"
+platforms = ["linux", "windows", "macos"]
+[targets]
+linux = ["arch", "fedora-44"]
+reference = { linux = "fedora-44" }
+"""))
+    assert m.targets.for_platform("linux") == ["arch", "fedora-44"]
+    assert m.targets.reference_for("linux") == "fedora-44"
+    assert m.targets.for_platform("windows") == ["windows"]
+    assert m.targets.reference_for("macos") == "macos"
+
+
+def test_list_and_linux_conflict(tmp_path):
+    with pytest.raises(ValidationError):
+        manifest.load(write(tmp_path, '[app]\nname = "a"\nversion = "1"\n[targets]\nlist = ["arch"]\nlinux = ["arch"]\n'))
+
+
+def test_prebuilt_requires_path(tmp_path):
+    with pytest.raises(ValidationError):
+        manifest.load(write(tmp_path, '[app]\nname = "a"\nversion = "1"\n[linux]\ninput = "prebuilt"\n'))
+    m = manifest.load(write(tmp_path, '[app]\nname = "a"\nversion = "1"\n[windows]\ninput = "prebuilt"\nprebuilt = "out"\n'))
+    assert m.platform("windows").prebuilt == "out"
 
 
 def test_template_is_valid(tmp_path):

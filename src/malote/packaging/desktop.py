@@ -35,12 +35,12 @@ def finalize(project: Path, stage: Path, m: Manifest) -> None:
         "Categories=" + "".join(f"{c};" for c in m.app.categories),
     ]
     apps_dir(stage).mkdir(parents=True, exist_ok=True)
-    (apps_dir(stage) / f"{m.app.name}.desktop").write_text("\n".join(l for l in lines if l) + "\n")
+    (apps_dir(stage) / f"{m.app.name}.desktop").write_text("\n".join(l for l in lines if l) + "\n", encoding="utf-8", newline="\n")
 
 
 def launch_command(stage: Path, m: Manifest) -> str:
     for f in sorted(apps_dir(stage).glob("*.desktop")):
-        for line in f.read_text().splitlines():
+        for line in f.read_text(encoding="utf-8").splitlines():
             if line.startswith("Exec="):
                 return FIELD_CODE.sub("", line[5:]).strip()
     return m.app.exe

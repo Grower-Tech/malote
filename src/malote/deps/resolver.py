@@ -41,14 +41,14 @@ def pick_package(fmt: str, output: str) -> str | None:
 
 def _load_cache() -> dict[str, str | None]:
     try:
-        return json.loads(CACHE.read_text())
+        return json.loads(CACHE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
 
 def _save_cache(cache: dict[str, str | None]) -> None:
     CACHE.parent.mkdir(parents=True, exist_ok=True)
-    CACHE.write_text(json.dumps(cache, indent=1, sort_keys=True))
+    CACHE.write_text(json.dumps(cache, indent=1, sort_keys=True), encoding="utf-8", newline="\n")
 
 
 def query_target(target: Target, image: str, sonames: set[str]) -> dict[str, str | None]:

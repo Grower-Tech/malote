@@ -17,7 +17,7 @@ class Adapter:
         return max((score for pattern, score in self.markers.items() if any(src.glob(pattern))), default=0)
 
     def containerfile(self) -> str:
-        return resources.files("malote.images.builders").joinpath(f"{self.builder}.Containerfile").read_text()
+        return resources.files("malote.images.builders").joinpath(f"{self.builder}.Containerfile").read_text(encoding="utf-8")
 
     def build_script(self, m: Manifest) -> str:
         raise NotImplementedError

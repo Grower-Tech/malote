@@ -17,17 +17,25 @@ FILENAMES = {
 }
 
 
+def file_mode(p: Path, posix: bool = os.name == "posix") -> int:
+    if posix:
+        return p.stat().st_mode & 0o777
+    # NTFS não guarda o bit de execução: decide pelo conteúdo
+    with p.open("rb") as f:
+        head = f.read(4)
+    return 0o755 if head == b"\x7fELF" or head[:2] == b"#!" else 0o644
+
+
 def contents(stage: Path, mount: str = "/stage") -> list[dict]:
     entries = []
     for root, dirs, files in os.walk(stage):
         for name in sorted(dirs + files):
             p = Path(root) / name
-            dst = "/" + str(p.relative_to(stage))
+            dst = "/" + p.relative_to(stage).as_posix()
             if p.is_symlink():
                 entries.append({"src": os.readlink(p), "dst": dst, "type": "symlink"})
             elif p.is_file():
-                mode = p.stat().st_mode & 0o777
-                entries.append({"src": f"{mount}{dst}", "dst": dst, "file_info": {"mode": mode}})
+                entries.append({"src": f"{mount}{dst}", "dst": dst, "file_info": {"mode": file_mode(p)}})
     return sorted(entries, key=lambda e: e["dst"])
 
 
@@ -52,7 +60,7 @@ def package(m: Manifest, stage: Path, work: Path, dist: Path, fmt: str, depends:
     work.mkdir(parents=True, exist_ok=True)
     dist.mkdir(parents=True, exist_ok=True)
     # JSON é YAML válido; evita depender de pyyaml
-    (work / "nfpm.yaml").write_text(json.dumps(config(m, stage, depends), indent=2))
+    (work / "nfpm.yaml").write_text(json.dumps(config(m, stage, depends), indent=2), encoding="utf-8", newline="\n")
     out = FILENAMES[fmt].format(n=m.app.name, v=m.app.version)
     r = podman.run_oneshot(
         IMAGE,

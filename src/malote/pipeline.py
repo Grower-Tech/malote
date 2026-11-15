@@ -3,26 +3,28 @@ from __future__ import annotations
 import json
 import shutil
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
 from . import adapters, manifest, podman
 from .deps import elf, resolver
-from .packaging import desktop, nfpm
+from .packaging import desktop, nfpm, prebuilt
 from .report import html
-from .targets.registry import Target, get
-from .testing.runner import Step, TargetResult, run_target
+from .runners import RUNNERS, PodmanRunner, Runner, Step, TargetResult
+from .targets.registry import TARGETS, Target
 from .vision.compare import compare
 
 Log = Callable[[str], None]
+PLATFORMS = ("linux", "windows", "macos")
+SUPPORTED = {"linux"}
 
 
 @dataclass
 class Project:
     root: Path
     m: manifest.Manifest
-    adapter: adapters.Adapter
+    adapter: adapters.Adapter | None
     log: Log
     verbose: bool = False
 
@@ -30,7 +32,12 @@ class Project:
     def open(cls, root: Path, log: Log = print, verbose: bool = False) -> "Project":
         root = root.resolve()
         m = manifest.load(root)
-        return cls(root, m, adapters.resolve(root, m.app.adapter), log, verbose)
+        adapter = adapters.resolve(root, m.app.adapter) if m.linux.input == "source" else None
+        return cls(root, m, adapter, log, verbose)
+
+    @property
+    def adapter_name(self) -> str:
+        return self.adapter.name if self.adapter else "prebuilt"
 
     @property
     def work(self) -> Path:
@@ -49,10 +56,20 @@ class Project:
         return self.root / "report"
 
     def targets(self, override: list[str] | None = None) -> tuple[list[Target], dict[str, str]]:
+        m = self.m
+        platform_of = {n: plat for plat in PLATFORMS for n in m.targets.for_platform(plat)}
+        names = override or [n for plat in m.app.platforms for n in m.targets.for_platform(plat)]
         chosen, skipped = [], {}
-        for name in override or self.m.targets.names:
-            t = get(name)
-            if t.format not in self.m.formats.enabled:
+        for name in names:
+            t = TARGETS.get(name)
+            plat = t.platform if t else platform_of.get(name)
+            if plat is None:
+                raise ValueError(f"alvo desconhecido: {name} (disponíveis: {', '.join(TARGETS)})")
+            if plat not in m.app.platforms:
+                skipped[name] = f"plataforma {plat} não está em app.platforms"
+            elif plat not in SUPPORTED or t is None:
+                skipped[name] = f"suporte a {plat} ainda não implementado"
+            elif t.format not in m.formats.enabled:
                 skipped[name] = f"formato {t.format} não está em formats.enabled"
             elif t.libc != "glibc":
                 skipped[name] = f"precisa de build {t.libc}, ainda não suportado"
@@ -67,14 +84,10 @@ COPY_SRC = (
 )
 
 
-def build(p: Project) -> Path:
+def _build_in_container(p: Project) -> None:
     a, m = p.adapter, p.m
     p.log(f"[build] adapter {a.name}")
     image = m.build.image or podman.ensure_image(f"builder-{a.builder}", a.containerfile(), verbose=p.verbose)
-    if p.stage.exists():
-        shutil.rmtree(p.stage)
-    p.stage.mkdir(parents=True)
-
     body = "\n".join(m.build.command) if m.build.command else a.build_script(m)
     script = "\n".join(["set -eu", "mkdir -p /build", COPY_SRC, "cd /build", *m.build.pre, body])
     volumes: podman.Volumes = {p.root: "/src:ro", p.stage: "/out", **a.caches}
@@ -82,61 +95,86 @@ def build(p: Project) -> Path:
     if not r.ok:
         raise podman.PodmanError(f"build falhou ({r.returncode})\n{r.output}")
 
-    desktop.finalize(p.root, p.stage, m)
+
+def build(p: Project) -> Path:
+    if p.stage.exists():
+        shutil.rmtree(p.stage)
+    p.stage.mkdir(parents=True)
+
+    if p.m.linux.input == "prebuilt":
+        layout = prebuilt.stage(p.root, p.m.linux.prebuilt, p.stage, p.m)
+        p.log(f"[build] prebuilt {p.m.linux.prebuilt} ({layout})")
+    else:
+        _build_in_container(p)
+
+    desktop.finalize(p.root, p.stage, p.m)
     files = sum(1 for f in p.stage.rglob("*") if f.is_file())
     if files == 0:
         raise podman.PodmanError("build terminou mas não instalou nada em $DESTDIR")
-    p.log(f"[build] {files} arquivos em {p.stage.relative_to(p.root)}")
+    p.log(f"[build] {files} arquivos em {p.stage.relative_to(p.root).as_posix()}")
     return p.stage
 
 
 @dataclass
-class Images:
+class Matrix:
     ready: list[Target]
-    tags: dict[str, str]
-    failed: dict[str, str]  # alvo -> log do build da imagem
+    failed: dict[str, str]  # alvo -> log da preparação
+    runners: dict[str, Runner] = field(default_factory=dict)
+
+    def podman_images(self) -> dict[str, str]:
+        r = self.runners.get("podman")
+        return r.images if isinstance(r, PodmanRunner) else {}
 
 
-def target_images(p: Project, targets: list[Target]) -> Images:
-    p.log(f"[imagens] preparando {', '.join(t.name for t in targets)}")
-
-    def one(t: Target) -> str | Exception:
-        try:
-            return podman.ensure_image(f"target-{t.name}", t.containerfile(), verbose=p.verbose)
-        except podman.PodmanError as e:
-            return e
-
-    with ThreadPoolExecutor(max_workers=p.m.targets.parallel) as ex:
-        out = Images([], {}, {})
-        for t, tag in zip(targets, ex.map(one, targets)):
-            if isinstance(tag, Exception):
-                out.failed[t.name] = str(tag)[-4000:]
-                p.log(f"[imagens] {t.name}: FALHOU, alvo será marcado como falha")
-            else:
-                out.ready.append(t)
-                out.tags[t.name] = tag
-    return out
+def prepare(p: Project, targets: list[Target]) -> Matrix:
+    runners: dict[str, Runner] = {}
+    failed: dict[str, str] = {}
+    for name in dict.fromkeys(t.runner for t in targets):
+        runners[name] = RUNNERS[name]()
+        group = [t for t in targets if t.runner == name]
+        failed |= runners[name].prepare(group, p.m.targets.parallel, p.log, p.verbose)
+    return Matrix([t for t in targets if t.name not in failed], failed, runners)
 
 
-def package(p: Project, images: Images) -> dict[str, Path]:
-    targets = images.ready
+def package(p: Project, matrix: Matrix) -> dict[str, Path]:
+    targets = matrix.ready
     if not p.stage.exists():
         raise FileNotFoundError("nada compilado ainda; rode `malote build` antes")
     scan = elf.scan(p.stage)
     p.log(f"[deps] {len(scan.external)} bibliotecas externas: {', '.join(sorted(scan.external)) or '-'}")
-    res = resolver.resolve(p.m, scan.external, targets, images.tags)
-    (p.work / "deps.json").write_text(json.dumps({"depends": res.depends, "unresolved": res.unresolved}, indent=2))
+    res = resolver.resolve(p.m, scan.external, targets, matrix.podman_images())
+    (p.work / "deps.json").write_text(json.dumps({"depends": res.depends, "unresolved": res.unresolved}, indent=2), encoding="utf-8", newline="\n")
     for t, sos in res.unresolved.items():
         p.log(f"[deps] aviso: {t} sem pacote para {', '.join(sos)}")
 
     pkgs = {}
     for fmt in sorted({t.format for t in targets}):
         pkgs[fmt] = nfpm.package(p.m, p.stage, p.work / "nfpm", p.dist, fmt, res.depends)
-        p.log(f"[pacote] {pkgs[fmt].relative_to(p.root)}")
+        p.log(f"[pacote] {pkgs[fmt].relative_to(p.root).as_posix()}")
     return pkgs
 
 
-def test(p: Project, images: Images, skipped: dict[str, str]) -> Path:
+def _compare_screens(p: Project, results: list[TargetResult], shots: Path) -> dict[str, str]:
+    references = {}
+    for plat in dict.fromkeys(r.platform for r in results):
+        ref_name = p.m.targets.reference_for(plat)
+        if ref_name is None:
+            continue
+        references[plat] = ref_name
+        ref = next((r for r in results if r.target == ref_name and r.screenshot), None)
+        if ref is None:
+            continue
+        for r in results:
+            if r.platform != plat or not r.screenshot or r is ref:
+                continue
+            cmp = compare(shots / ref.screenshot, shots / r.screenshot, p.m.test.mask, p.m.test.ssim_threshold,
+                          diff_out=shots / f"{r.target}.diff.png")
+            r.visual = cmp.to_dict()
+            p.log(f"[visual] {r.target} vs {ref_name}: SSIM {cmp.ssim} {'ok' if cmp.passed else 'DIVERGENTE'}")
+    return references
+
+
+def test(p: Project, matrix: Matrix, skipped: dict[str, str]) -> Path:
     shots = p.report_dir / "shots"
     if p.report_dir.exists():
         shutil.rmtree(p.report_dir)
@@ -146,31 +184,25 @@ def test(p: Project, images: Images, skipped: dict[str, str]) -> Path:
     def one(t: Target) -> TargetResult:
         pkg = p.dist / nfpm.FILENAMES[t.format].format(n=p.m.app.name, v=p.m.app.version)
         if not pkg.exists():
-            return TargetResult(t.name, None)
+            return TargetResult(t.name, None, [Step("pacote", "fail", f"{pkg.name} não encontrado em dist/")], platform=t.platform)
         p.log(f"[teste] {t.name}: iniciando")
-        r = run_target(t, images.tags[t.name], pkg, p.m, launch, shots)
+        r = matrix.runners[t.runner].run(t, pkg, p.m, launch, shots)
         p.log(f"[teste] {t.name}: {'ok' if r.ok else 'FALHOU'}")
         return r
 
     with ThreadPoolExecutor(max_workers=p.m.targets.parallel) as ex:
-        results = list(ex.map(one, images.ready))
-    results += [TargetResult(name, None, [Step("imagem", "fail", log)]) for name, log in images.failed.items()]
+        results = list(ex.map(one, matrix.ready))
+    results += [
+        TargetResult(name, None, [Step("imagem", "fail", log)], platform=TARGETS[name].platform)
+        for name, log in matrix.failed.items()
+    ]
+    references = _compare_screens(p, results, shots)
 
-    ref_name = p.m.targets.reference_target
-    ref = next((r for r in results if r.target == ref_name and r.screenshot), None)
-    for r in results:
-        if not r.screenshot or ref is None or r is ref:
-            continue
-        cmp = compare(shots / ref.screenshot, shots / r.screenshot, p.m.test.mask, p.m.test.ssim_threshold,
-                      diff_out=shots / f"{r.target}.diff.png")
-        r.visual = cmp.to_dict()
-        p.log(f"[visual] {r.target} vs {ref_name}: SSIM {cmp.ssim} {'ok' if cmp.passed else 'DIVERGENTE'}")
-
-    deps = json.loads((p.work / "deps.json").read_text()) if (p.work / "deps.json").exists() else {}
+    deps = json.loads((p.work / "deps.json").read_text(encoding="utf-8")) if (p.work / "deps.json").exists() else {}
     out = html.write(p.report_dir, {
         "app": p.m.app.model_dump(),
-        "adapter": p.adapter.name,
-        "reference": ref_name,
+        "adapter": p.adapter_name,
+        "references": references,
         "results": [r.to_dict() for r in results],
         "packages": sorted(f.name for f in p.dist.glob("*") if f.is_file()) if p.dist.exists() else [],
         "skipped": skipped,
@@ -182,5 +214,5 @@ def test(p: Project, images: Images, skipped: dict[str, str]) -> Path:
 
 
 def all_ok(report: Path) -> bool:
-    data = json.loads((report.parent / "results.json").read_text())
+    data = json.loads((report.parent / "results.json").read_text(encoding="utf-8"))
     return all(r["ok"] and (r["visual"] is None or r["visual"]["passed"]) for r in data["results"])

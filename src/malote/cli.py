@@ -6,42 +6,47 @@ from typing import Annotated, Optional
 import typer
 
 from . import adapters, manifest, pipeline, podman
+from .report import merge as report_merge
 from .targets.registry import TARGETS
 
-app = typer.Typer(help="Compila, empacota e testa apps Linux em várias distros com podman.", no_args_is_help=True)
+app = typer.Typer(help="Compila, empacota e testa apps em várias distros com podman.", no_args_is_help=True)
+report_app = typer.Typer(help="Relatórios.", no_args_is_help=True)
+app.add_typer(report_app, name="report")
 
 PathArg = Annotated[Path, typer.Argument(help="diretório do projeto")]
 TargetsOpt = Annotated[Optional[str], typer.Option("--targets", "-t", help="lista separada por vírgula")]
 VerboseOpt = Annotated[bool, typer.Option("--verbose", "-v", help="mostra a saída dos builds")]
 
 
+def _fail(msg: str, code: int = 2):
+    typer.secho(msg, fg="red", err=True)
+    raise typer.Exit(code)
+
+
 def _open(path: Path, verbose: bool) -> pipeline.Project:
-    if not podman.available():
-        typer.secho("podman não encontrado no PATH", fg="red", err=True)
-        raise typer.Exit(2)
     try:
         return pipeline.Project.open(path, log=typer.echo, verbose=verbose)
     except (FileNotFoundError, ValueError) as e:
-        typer.secho(str(e), fg="red", err=True)
-        raise typer.Exit(2)
+        _fail(str(e))
 
 
 def _targets(p: pipeline.Project, targets: str | None):
-    chosen, skipped = p.targets(targets.split(",") if targets else None)
+    try:
+        chosen, skipped = p.targets(targets.split(",") if targets else None)
+    except ValueError as e:
+        _fail(str(e))
     for t, why in skipped.items():
         typer.secho(f"[alvos] pulando {t}: {why}", fg="yellow")
     if not chosen:
-        typer.secho("nenhum alvo para testar", fg="red", err=True)
-        raise typer.Exit(2)
+        _fail("nenhum alvo para testar")
     return chosen, skipped
 
 
 def _guard(fn):
     try:
         return fn()
-    except podman.PodmanError as e:
-        typer.secho(str(e), fg="red", err=True)
-        raise typer.Exit(1)
+    except (podman.PodmanError, FileNotFoundError) as e:
+        _fail(str(e), 1)
 
 
 @app.command()
@@ -49,12 +54,11 @@ def init(path: PathArg = Path(".")):
     """Cria um malote.toml com o adapter detectado."""
     target = path / manifest.MANIFEST_NAME
     if target.exists():
-        typer.secho(f"{target} já existe", fg="yellow")
-        raise typer.Exit(1)
+        _fail(f"{target} já existe", 1)
     found = adapters.detect(path)
     adapter = found[0][0].name if found else "auto"
     name = path.resolve().name.lower().replace("_", "-")
-    target.write_text(manifest.TEMPLATE.format(name=name, adapter=adapter, gui="true"))
+    target.write_text(manifest.TEMPLATE.format(name=name, adapter=adapter, gui="true"), encoding="utf-8")
     typer.echo(f"criado {target} (adapter: {adapter})")
 
 
@@ -72,12 +76,12 @@ def detect(path: PathArg = Path(".")):
 def targets():
     """Lista os alvos disponíveis."""
     for t in TARGETS.values():
-        typer.echo(f"{t.name:14} {t.format:10} {t.libc:6} {t.base}")
+        typer.echo(f"{t.name:14} {t.platform:8} {t.format:10} {t.libc:6} {t.base}")
 
 
 @app.command()
 def build(path: PathArg = Path("."), verbose: VerboseOpt = False):
-    """Compila o projeto no contêiner do adapter."""
+    """Compila o projeto (ou copia o build pronto) para o staging."""
     p = _open(path, verbose)
     _guard(lambda: pipeline.build(p))
 
@@ -87,7 +91,7 @@ def package(path: PathArg = Path("."), targets: TargetsOpt = None, verbose: Verb
     """Resolve dependências e gera os pacotes."""
     p = _open(path, verbose)
     chosen, _ = _targets(p, targets)
-    _guard(lambda: pipeline.package(p, pipeline.target_images(p, chosen)))
+    _guard(lambda: pipeline.package(p, pipeline.prepare(p, chosen)))
 
 
 @app.command()
@@ -95,7 +99,7 @@ def test(path: PathArg = Path("."), targets: TargetsOpt = None, verbose: Verbose
     """Instala e testa os pacotes já gerados em cada alvo."""
     p = _open(path, verbose)
     chosen, skipped = _targets(p, targets)
-    report = _guard(lambda: pipeline.test(p, pipeline.target_images(p, chosen), skipped))
+    report = _guard(lambda: pipeline.test(p, pipeline.prepare(p, chosen), skipped))
     raise typer.Exit(0 if pipeline.all_ok(report) else 1)
 
 
@@ -107,9 +111,9 @@ def run(path: PathArg = Path("."), targets: TargetsOpt = None, verbose: VerboseO
 
     def go():
         pipeline.build(p)
-        images = pipeline.target_images(p, chosen)
-        pipeline.package(p, images)
-        return pipeline.test(p, images, skipped)
+        matrix = pipeline.prepare(p, chosen)
+        pipeline.package(p, matrix)
+        return pipeline.test(p, matrix, skipped)
 
     report = _guard(go)
     raise typer.Exit(0 if pipeline.all_ok(report) else 1)
@@ -118,7 +122,19 @@ def run(path: PathArg = Path("."), targets: TargetsOpt = None, verbose: VerboseO
 @app.command()
 def clean():
     """Remove contêineres que sobraram de execuções interrompidas."""
-    typer.echo(f"{podman.cleanup()} contêineres removidos")
+    typer.echo(f"{_guard(podman.cleanup)} contêineres removidos")
+
+
+@report_app.command("merge")
+def merge(
+    inputs: Annotated[list[Path], typer.Argument(help="arquivos results.json")],
+    out: Annotated[Path, typer.Option("--out", "-o", help="pasta do relatório final")] = Path("report"),
+):
+    """Junta relatórios de vários jobs num só."""
+    try:
+        typer.echo(report_merge.merge(inputs, out))
+    except (ValueError, FileNotFoundError) as e:
+        _fail(str(e), 1)
 
 
 if __name__ == "__main__":

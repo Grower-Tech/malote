@@ -20,7 +20,7 @@ malote run                    # build + package + test
 malote run -t debian-12,arch  # só alguns alvos
 ```
 
-Outros comandos: `build`, `package`, `test`, `detect`, `targets`, `clean`.
+Outros comandos: `build`, `package`, `test`, `detect`, `targets`, `clean`, `report merge`.
 
 Saída:
 
@@ -45,9 +45,39 @@ O código de saída é diferente de zero se algum teste falhar ou alguma tela di
 
 Exemplos em `examples/`.
 
+### Build pronto
+
+Para empacotar um build feito fora do malote:
+
+```toml
+[linux]
+input = "prebuilt"
+prebuilt = "build/release"
+```
+
+`prebuilt` pode ser:
+
+- um executável: vai para `/usr/bin`;
+- uma pasta com `usr/`: copiada como raiz do sistema;
+- qualquer outra pasta: vai para `/usr/lib/<app>`, com um launcher em `/usr/bin`.
+
 ## Alvos
 
 `debian-12`, `debian-13`, `ubuntu-24.04`, `ubuntu-26.04`, `fedora-44`, `opensuse-tw`, `arch`. Rode `malote targets` para ver a lista.
+
+```toml
+[targets]
+linux = ["debian-12", "fedora-44", "arch"]
+reference = "debian-12"
+```
+
+## Vários jobs
+
+`malote report merge` junta os `results.json` de execuções separadas (por exemplo, jobs de CI diferentes) num único relatório:
+
+```sh
+malote report merge linux/results.json outro/results.json -o report
+```
 
 ## Dependências
 

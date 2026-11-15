@@ -11,7 +11,7 @@ gui = true
 enabled = ["deb", "rpm", "archlinux"]
 
 [targets]
-list = ["debian-12", "debian-13", "ubuntu-24.04", "fedora-44", "opensuse-tw", "arch"]
+linux = ["debian-12", "debian-13", "ubuntu-24.04", "fedora-44", "opensuse-tw", "arch"]
 reference = "debian-12"
 
 [test]

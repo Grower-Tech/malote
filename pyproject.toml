@@ -32,7 +32,7 @@ where = ["src"]
 malote = [
   "images/targets/*.Containerfile",
   "images/builders/*.Containerfile",
-  "testing/in_container/*.sh",
+  "runners/scripts/*.sh",
   "report/templates/*.j2",
 ]
 

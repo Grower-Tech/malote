@@ -5,11 +5,13 @@ import tomllib
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 MANIFEST_NAME = "malote.toml"
 
 Format = Literal["deb", "rpm", "archlinux", "apk"]
+Platform = Literal["linux", "windows", "macos"]
+DEFAULT_LINUX_TARGETS = ["debian-12", "fedora-44"]
 
 
 class AppSection(BaseModel):
@@ -25,6 +27,7 @@ class AppSection(BaseModel):
     binary: str | None = None
     icon: str | None = None
     categories: list[str] = Field(default_factory=lambda: ["Utility"])
+    platforms: list[Platform] = Field(default_factory=lambda: ["linux"])
 
     @field_validator("name")
     @classmethod
@@ -42,16 +45,63 @@ class FormatsSection(BaseModel):
     enabled: list[Format] = Field(default_factory=lambda: ["deb", "rpm", "archlinux"])
 
 
+class PlatformInput(BaseModel):
+    input: Literal["source", "prebuilt"] = "source"
+    prebuilt: str | None = None  # relativo ao projeto
+
+    @model_validator(mode="after")
+    def _prebuilt_path(self):
+        if self.input == "prebuilt" and not self.prebuilt:
+            raise ValueError('input = "prebuilt" exige o campo prebuilt com o caminho do build')
+        return self
+
+
+class LinuxSection(PlatformInput):
+    pass
+
+
+class WindowsSection(PlatformInput):
+    formats: list[Literal["msi", "zip"]] = Field(default_factory=lambda: ["msi", "zip"])
+    publisher: str = ""
+    upgrade_code: str | None = None
+    icon: str | None = None
+
+
+class MacSection(PlatformInput):
+    bundle_id: str | None = None
+    icon: str | None = None
+    min_version: str = "12.0"
+
+
 class TargetsSection(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    names: list[str] = Field(default_factory=lambda: ["debian-12", "fedora-44"], alias="list")
-    reference: str | None = None
+    # `list` é o formato antigo, equivalente a `linux`
+    names: list[str] | None = Field(None, alias="list")
+    linux: list[str] | None = None
+    windows: list[str] = Field(default_factory=lambda: ["windows"])
+    macos: list[str] = Field(default_factory=lambda: ["macos"])
+    reference: str | dict[str, str] | None = None
     parallel: int = 3
 
-    @property
-    def reference_target(self) -> str:
-        return self.reference or self.names[0]
+    @model_validator(mode="after")
+    def _one_linux_list(self):
+        if self.names is not None and self.linux is not None:
+            raise ValueError("use targets.linux ou targets.list, não os dois")
+        return self
+
+    def for_platform(self, platform: str) -> list[str]:
+        if platform == "linux":
+            return self.linux or self.names or list(DEFAULT_LINUX_TARGETS)
+        return list(getattr(self, platform))
+
+    def reference_for(self, platform: str) -> str | None:
+        if isinstance(self.reference, dict):
+            ref = self.reference.get(platform)
+        else:
+            ref = self.reference if platform == "linux" else None
+        targets = self.for_platform(platform)
+        return ref or (targets[0] if targets else None)
 
 
 class Mask(BaseModel):
@@ -102,6 +152,12 @@ class Manifest(BaseModel):
     test: TestSection = Field(default_factory=TestSection)
     deps: DepsSection = Field(default_factory=DepsSection)
     build: BuildSection = Field(default_factory=BuildSection)
+    linux: LinuxSection = Field(default_factory=LinuxSection)
+    windows: WindowsSection = Field(default_factory=WindowsSection)
+    macos: MacSection = Field(default_factory=MacSection)
+
+    def platform(self, name: str) -> PlatformInput:
+        return getattr(self, name)
 
 
 def load(project_dir: Path) -> Manifest:
@@ -126,8 +182,13 @@ gui = {gui}
 enabled = ["deb", "rpm", "archlinux"]
 
 [targets]
-list = ["debian-12", "debian-13", "ubuntu-24.04", "fedora-44", "opensuse-tw", "arch"]
+linux = ["debian-12", "debian-13", "ubuntu-24.04", "fedora-44", "opensuse-tw", "arch"]
 reference = "debian-12"
+
+# Build pronto em vez de compilar: binário, pasta do app ou raiz FHS (com usr/)
+# [linux]
+# input = "prebuilt"
+# prebuilt = "build/release"
 
 [test]
 smoke = []

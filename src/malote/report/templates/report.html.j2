@@ -46,7 +46,8 @@
 <body>
 <main>
   <h1>{{ app.name }} {{ app.version }}</h1>
-  <div class="meta">adapter {{ adapter }} · referência {{ reference }} · gerado em {{ generated }}</div>
+  {% set multi = platforms | length > 1 %}
+  <div class="meta">adapter {{ adapter }} · referência {% for plat, ref in references.items() %}{{ ref }}{% if multi %} ({{ plat }}){% endif %}{% if not loop.last %}, {% endif %}{% endfor %} · gerado em {{ generated }}</div>
 
   {% set passed = results | selectattr("ok") | list | length %}
   <div class="summary">
@@ -57,11 +58,11 @@
 
   <div class="scroll">
   <table>
-    <tr><th>alvo</th>{% for s in step_names %}<th>{{ s }}</th>{% endfor %}</tr>
+    <tr><th>alvo</th>{% if multi %}<th>plataforma</th>{% endif %}{% for s in step_names %}<th>{{ s }}</th>{% endfor %}</tr>
     {% for r in results %}
     {% set by = r.by_step %}
     <tr>
-      <td><b>{{ r.target }}</b></td>
+      <td><b>{{ r.target }}</b></td>{% if multi %}<td>{{ r.platform }}</td>{% endif %}
       {% for s in step_names %}
         {% if s == "visual" %}
           {% if r.visual %}<td><span class="pill {{ 'ok' if r.visual.passed else 'fail' }}">{{ r.visual.ssim }}</span></td>
@@ -89,7 +90,7 @@
     {% for r in results if r.screenshot %}
     <figure>
       <img src="shots/{{ r.screenshot }}" alt="tela em {{ r.target }}" loading="lazy">
-      <figcaption>{{ r.target }}{% if r.target == reference %} (referência){% elif r.visual %} · SSIM {{ r.visual.ssim }} · pHash Δ{{ r.visual.phash_distance }}{% if r.visual.note %} · {{ r.visual.note }}{% endif %}{% endif %}</figcaption>
+      <figcaption>{{ r.target }}{% if r.target == references.get(r.platform) %} (referência){% elif r.visual %} · SSIM {{ r.visual.ssim }} · pHash Δ{{ r.visual.phash_distance }}{% if r.visual.note %} · {{ r.visual.note }}{% endif %}{% endif %}</figcaption>
     </figure>
     {% if r.visual and r.visual.diff_image %}
     <figure>

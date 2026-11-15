@@ -1,5 +1,7 @@
 import shutil
 import sys
+
+import pytest
 from pathlib import Path
 
 from malote.deps import elf, resolver
@@ -7,6 +9,7 @@ from malote.manifest import Manifest
 from malote.targets.registry import get
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="precisa de um ELF real")
 def test_scan_real_binary(tmp_path):
     stage = tmp_path / "stage"
     (stage / "usr/bin").mkdir(parents=True)

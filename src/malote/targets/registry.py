@@ -55,13 +55,15 @@ class Target:
     base: str
     family: Family
     libc: str = "glibc"
+    platform: str = "linux"
+    runner: str = "podman"
 
     @property
     def format(self) -> str:
         return self.family.format
 
     def containerfile(self) -> str:
-        tpl = resources.files("malote.images.targets").joinpath(f"{self.family.name}.Containerfile").read_text()
+        tpl = resources.files("malote.images.targets").joinpath(f"{self.family.name}.Containerfile").read_text(encoding="utf-8")
         return tpl.replace("{{BASE}}", self.base)
 
 
@@ -75,6 +77,10 @@ TARGETS: dict[str, Target] = {t.name: t for t in [
     Target("arch", "docker.io/library/archlinux:latest", ARCH),
     Target("alpine-3", "docker.io/library/alpine:3", ALPINE, libc="musl"),
 ]}
+
+
+def for_platform(platform: str) -> list[Target]:
+    return [t for t in TARGETS.values() if t.platform == platform]
 
 
 def get(name: str) -> Target:

@@ -39,10 +39,11 @@ def _run(args: list[str], check: bool = False, timeout: float | None = None, str
         raise PodmanError("podman não encontrado no PATH")
     try:
         if stream:
-            p = subprocess.run(["podman", *args], text=True, timeout=timeout)
+            p = subprocess.run(["podman", *args], timeout=timeout)
             r = Result(p.returncode, "", "")
         else:
-            p = subprocess.run(["podman", *args], capture_output=True, text=True, timeout=timeout)
+            p = subprocess.run(["podman", *args], capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=timeout)
             r = Result(p.returncode, p.stdout, p.stderr)
     except subprocess.TimeoutExpired:
         r = Result(124, "", f"timeout após {timeout}s")
@@ -63,7 +64,7 @@ def ensure_image(name: str, containerfile_text: str, verbose: bool = False) -> s
         return tag
     with tempfile.TemporaryDirectory() as d:
         cf = Path(d) / "Containerfile"
-        cf.write_text(containerfile_text)
+        cf.write_text(containerfile_text, encoding="utf-8", newline="\n")
         _run(["build", "-t", tag, "-f", str(cf), "--label", LABEL, d], check=True, stream=verbose)
     return tag
 
