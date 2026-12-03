@@ -60,10 +60,28 @@ class Shot:
     screen: str
     file: str
     visual: dict | None = None
+    display: str = "x11"
 
     @property
-    def key(self) -> tuple[str, str]:
-        return self.locale, self.screen
+    def key(self) -> tuple[str, str, str]:
+        return self.display, self.locale, self.screen
+
+
+@dataclass
+class Freeze:
+    """App que parou de responder ao _NET_WM_PING antes de uma captura."""
+    display: str
+    locale: str
+    screen: str
+    stack: str  # pilha das threads (dotnet-stack, eu-stack ou gdb)
+
+
+@dataclass
+class RunContext:
+    launch_cmd: str
+    shots: Path
+    project: Path | None = None
+    dotnet: bool = False  # app .NET: a pilha de congelamento usa o dotnet-stack
 
 
 @dataclass
@@ -77,6 +95,8 @@ class TargetResult:
     screens: list[Shot] = field(default_factory=list)
 
     fonts: dict[str, str] = field(default_factory=dict)  # família -> fonte escolhida pelo fc-match
+    print: dict | None = None  # {"pdf", "page", "pages", "bytes"} do passo de impressão
+    freezes: list[Freeze] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -116,5 +136,5 @@ class Runner(ABC):
         """Deixa os alvos prontos para teste. Devolve {alvo: passo "imagem" com fail ou infra} dos que falharam."""
 
     @abstractmethod
-    def run(self, target: Target, pkg: Path, m: Manifest, launch_cmd: str, shots: Path) -> TargetResult:
+    def run(self, target: Target, pkg: Path, m: Manifest, ctx: RunContext) -> TargetResult:
         ...

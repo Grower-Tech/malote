@@ -158,6 +158,58 @@ class Screen(BaseModel):
                 )
         return v
 
+    @property
+    def x11_only(self) -> bool:
+        """Cliques e teclas usam xdotool, que não existe em Wayland; só `wait` funciona lá."""
+        return any(not a.startswith("wait ") for a in self.actions)
+
+
+Display = Literal["x11", "wayland"]
+
+
+class PrintSection(BaseModel):
+    # comando que imprime (ex.: "meuapp --imprimir relatorio"); a impressora padrão grava PDF
+    command: str
+    timeout: float = 60.0
+
+
+class Fixture(BaseModel):
+    """Processo ou contêiner que sobe antes do app (simulador de equipamento, API falsa) e desce depois."""
+    name: str
+    command: str
+    # sem image, roda dentro do contêiner de teste; com image, num contêiner próprio na mesma rede
+    image: str | None = None
+    mount: str | None = None  # pasta do projeto montada em /fixture (só com image)
+    env: dict[str, str] = Field(default_factory=dict)
+    wait: float = 1.0  # segundos antes de checar se a fixture está de pé
+    ready: str | None = None  # comando no contêiner de teste que só passa quando a fixture está pronta
+
+    @field_validator("name")
+    @classmethod
+    def _valid_name(cls, v: str) -> str:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", v):
+            raise ValueError("nome de fixture deve ser [a-z0-9_-]")
+        return v
+
+    @model_validator(mode="after")
+    def _mount_needs_image(self):
+        if self.mount and not self.image:
+            raise ValueError("fixture.mount só vale com fixture.image (sem image, a fixture roda no alvo)")
+        return self
+
+
+class SerialSection(BaseModel):
+    """Porta serial virtual: um pty com o nome que o app procura, ligado a uma porta TCP local para a fixture."""
+    device: str = "/dev/ttyUSB0"
+    port: int = 7000
+
+    @field_validator("device")
+    @classmethod
+    def _valid_device(cls, v: str) -> str:
+        if not re.fullmatch(r"/dev/[A-Za-z0-9_./-]+", v) or ".." in v:
+            raise ValueError("serial.device deve ser um caminho em /dev, ex. /dev/ttyUSB0")
+        return v
+
 
 class TestSection(BaseModel):
     smoke: list[str] = Field(default_factory=list)
@@ -171,6 +223,30 @@ class TestSection(BaseModel):
     screens: list[Screen] = Field(default_factory=list)
     # famílias consultadas com fc-match em cada alvo, além de sans-serif, serif e monospace
     fonts: list[str] = Field(default_factory=list)
+    # servidores gráficos da captura: x11 (Xvfb + openbox) e/ou wayland (cage headless)
+    displays: list[Display] = Field(default_factory=lambda: ["x11"])
+    print: PrintSection | None = None
+    fixtures: list[Fixture] = Field(default_factory=list)
+    serial: SerialSection | None = None
+    # antes de cada captura, as janelas precisam responder ao _NET_WM_PING neste tempo (0 desliga)
+    freeze_timeout: float = 5.0
+    # sobe o IBus na sessão D-Bus do app, como num desktop (onde moram muitos travamentos de toolkit)
+    ibus: bool = False
+
+    @field_validator("displays")
+    @classmethod
+    def _displays(cls, v: list[str]) -> list[str]:
+        if not v or len(set(v)) != len(v):
+            raise ValueError("test.displays precisa de x11 e/ou wayland, sem repetir")
+        return v
+
+    @field_validator("fixtures")
+    @classmethod
+    def _unique_fixtures(cls, v: list[Fixture]) -> list[Fixture]:
+        names = [f.name for f in v]
+        if len(set(names)) != len(names):
+            raise ValueError("test.fixtures tem nome repetido")
+        return v
 
     @field_validator("screenshot_size")
     @classmethod
@@ -202,6 +278,9 @@ class TestSection(BaseModel):
     @property
     def screen_names(self) -> list[str]:
         return [INITIAL_SCREEN, *(s.name for s in self.screens)]
+
+    def screens_for(self, display: str) -> list[Screen]:
+        return [s for s in self.screens if display == "x11" or not s.x11_only]
 
 
 class DepsOverride(BaseModel):
@@ -288,6 +367,28 @@ locales = ["C.UTF-8"]
 # [[test.screens]]
 # name = "sobre"
 # actions = ["key F1", "wait 1"]
+
+# Capturar também em Wayland (cage headless), ao lado do X11:
+# displays = ["x11", "wayland"]
+# Antes de cada captura, as janelas precisam responder ao _NET_WM_PING (0 desliga):
+# freeze_timeout = 5
+# IBus na sessão D-Bus do app, como num desktop:
+# ibus = true
+
+# Impressão: o comando imprime na impressora virtual PDF (CUPS + cups-pdf)
+# [test.print]
+# command = "meuapp --imprimir exemplo.xml"
+
+# Simulador/servidor que sobe antes do app (processo no alvo ou contêiner na mesma rede)
+# [[test.fixtures]]
+# name = "equipamento"
+# image = "docker.io/library/python:3.13-slim"
+# mount = "simulador"
+# command = "python simulador.py"
+# Porta serial virtual: o app abre device, a fixture conecta em 127.0.0.1:port
+# [test.serial]
+# device = "/dev/ttyUSB0"
+# port = 7000
 
 # Regiões ignoradas na comparação de telas
 # [[test.mask]]

@@ -11,7 +11,7 @@ from . import adapters, manifest, podman
 from .deps import elf, resolver, runtime
 from .packaging import desktop, nfpm, prebuilt
 from .report import html
-from .runners import RUNNERS, PodmanRunner, Runner, Step, TargetResult
+from .runners import RUNNERS, PodmanRunner, RunContext, Runner, Step, TargetResult
 from .runners.capture import font_differences
 from .targets.registry import TARGETS, Target
 from .vision.compare import compare
@@ -185,8 +185,8 @@ def _compare_screens(p: Project, results: list[TargetResult], shots: Path) -> di
                               diff_out=shots / shot.file.replace(".png", ".diff.png"))
                 if not cmp.passed and fonts:
                     cmp.note = "; ".join(filter(None, [cmp.note, "fontes diferentes da referência: " + "; ".join(fonts)]))
-                shot.visual = cmp.to_dict() | {"locale": shot.locale, "screen": shot.screen}
-                p.log(f"[visual] {r.target} {shot.locale}/{shot.screen} vs {ref_name}: "
+                shot.visual = cmp.to_dict() | {"locale": shot.locale, "screen": shot.screen, "display": shot.display}
+                p.log(f"[visual] {r.target} {shot.display}/{shot.locale}/{shot.screen} vs {ref_name}: "
                       f"SSIM {cmp.ssim} {'ok' if cmp.passed else 'DIVERGENTE'}{' (' + cmp.note + ')' if cmp.note else ''}")
             compared = [s.visual for s in r.screens if s.visual]
             if compared:
@@ -200,14 +200,19 @@ def test(p: Project, matrix: Matrix, skipped: dict[str, str]) -> Path:
     if p.report_dir.exists():
         shutil.rmtree(p.report_dir)
     shots.mkdir(parents=True)
-    launch = desktop.launch_command(p.stage, p.m)
+    ctx = RunContext(
+        launch_cmd=desktop.launch_command(p.stage, p.m),
+        shots=shots,
+        project=p.root,
+        dotnet=any(p.stage.rglob("libcoreclr.so")),
+    )
 
     def one(t: Target) -> TargetResult:
         pkg = p.dist / nfpm.FILENAMES[t.format].format(n=p.m.app.name, v=p.m.app.version)
         if not pkg.exists():
             return TargetResult(t.name, None, [Step("pacote", "fail", f"{pkg.name} não encontrado em dist/")], platform=t.platform)
         p.log(f"[teste] {t.name}: iniciando")
-        r = matrix.runners[t.runner].run(t, pkg, p.m, launch, shots)
+        r = matrix.runners[t.runner].run(t, pkg, p.m, ctx)
         p.log(f"[teste] {t.name}: {'ok' if r.ok else 'erro de rede (infra)' if r.infra else 'FALHOU'}")
         return r
 

@@ -44,6 +44,8 @@ def merge(inputs: list[Path], out: Path) -> Path:
             names = {r.get("screenshot"), (r.get("visual") or {}).get("diff_image")}
             for s in html.shots_of(r):
                 names |= {s["file"], (s.get("visual") or {}).get("diff_image")}
+            if r.get("print"):
+                names |= {r["print"].get("pdf"), r["print"].get("page")}
             for name in names:
                 src = src_shots / name if name else None
                 if src and src.exists() and src.resolve() != (shots / name).resolve():

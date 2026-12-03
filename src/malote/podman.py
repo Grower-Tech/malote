@@ -110,8 +110,9 @@ class Container:
 
     def __enter__(self) -> "Container":
         _run(
+            # SYS_PTRACE: eu-stack/gdb tiram a pilha do app quando ele congela
             ["run", "-d", "--name", self.name, "--label", LABEL, "--security-opt", "label=disable",
-             "--entrypoint", "sleep", self.image, "infinity"],
+             "--cap-add", "SYS_PTRACE", "--entrypoint", "sleep", self.image, "infinity"],
             check=True,
         )
         self.started = True
@@ -132,6 +133,30 @@ class Container:
 
     def copy_out(self, src: str, dest: Path) -> bool:
         return _run(["cp", f"{self.name}:{src}", str(dest)]).ok
+
+
+class Sidecar:
+    """Contêiner auxiliar (fixture) iniciado com `podman run -d <args>`; sai com logs e é removido."""
+
+    def __init__(self, run_args: list[str]):
+        self.run_args = run_args
+        self.id = ""
+
+    def start(self) -> Result:
+        r = _run(self.run_args, timeout=600)
+        if r.ok:
+            self.id = r.stdout.strip().splitlines()[-1]
+        return r
+
+    def running(self) -> bool:
+        return bool(self.id) and _run(["inspect", "-f", "{{.State.Running}}", self.id]).stdout.strip() == "true"
+
+    def logs(self) -> str:
+        return _run(["logs", self.id]).output if self.id else ""
+
+    def stop(self) -> None:
+        if self.id:
+            _run(["rm", "-f", "-t", "2", self.id])
 
 
 def cleanup() -> int:

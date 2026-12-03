@@ -11,17 +11,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# locale pedido; gera com localedef quando a imagem não tem (ex.: pt_BR.UTF-8)
-locale_ok() { [ -z "$(LC_ALL="$1" locale 2>&1 >/dev/null)" ]; }
-if ! locale_ok "$LOC"; then
-  case "$LOC" in *.*) charset=${LOC#*.}; charset=${charset%%@*} ;; *) charset=UTF-8 ;; esac
-  input=${LOC%%.*}
-  case "$LOC" in *@*) input="$input@${LOC#*@}" ;; esac
-  localedef -i "$input" -f "$charset" "$LOC" >/tmp/localedef.log 2>&1 || true
-  if ! locale_ok "$LOC"; then
-    echo "locale $LOC indisponível neste alvo"; cat /tmp/localedef.log; exit 4
-  fi
-fi
+. /tmp/malote-common.sh
+ensure_locale "$LOC" || exit 4
 
 rm -f /tmp/.X99-lock
 Xvfb :99 -screen 0 "${SIZE}x24" -nolisten tcp >/tmp/xvfb.log 2>&1 &
@@ -49,13 +40,14 @@ sleep 0.5
 
 # renderização por software e ambiente fixo pra screenshots reprodutíveis entre distros;
 # só o idioma varia, para que bugs de locale apareçam
-export LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo NO_AT_BRIDGE=1 GTK_THEME=Adwaita
-export LANG="$LOC" LC_ALL="$LOC" LANGUAGE="${LOC%%.*}"
+fixed_env "$LOC"
+app_command "$@"
 
+# sessão D-Bus como num desktop (e IBus com MALOTE_IBUS=1)
 if command -v dbus-run-session >/dev/null 2>&1; then
-  dbus-run-session -- sh -c "$*" >/tmp/app.log 2>&1 &
+  dbus-run-session -- sh -c "$APPCMD" >/tmp/app.log 2>&1 &
 else
-  sh -c "$*" >/tmp/app.log 2>&1 &
+  sh -c "$APPCMD" >/tmp/app.log 2>&1 &
 fi
 APP=$!
 
@@ -66,6 +58,11 @@ shot() {
     echo "app encerrou antes da tela $1 (código $code)"
     cat /tmp/app.log
     exit 2
+  fi
+  if ! check_responsive "$1" "$APP"; then
+    import -window root "$OUT/$1.png"  # a tela congelada também vai para o relatório
+    cat /tmp/app.log
+    exit 7
   fi
   import -window root "$OUT/$1.png"
 }

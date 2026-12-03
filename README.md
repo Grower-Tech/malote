@@ -154,6 +154,63 @@ args = "--demo"
 
 Para cada alvo o relatório mostra qual fonte o `fc-match` escolhe para sans-serif, serif e monospace (e as famílias de `test.fonts`). Quando uma tela diverge da referência e as fontes são diferentes, a diferença aparece junto do SSIM.
 
+### Wayland
+
+```toml
+[test]
+displays = ["x11", "wayland"]
+```
+
+Com `wayland`, as telas também são capturadas num compositor Wayland headless (`cage` + `grim`), com XWayland disponível como num desktop Wayland, e aparecem ao lado das de X11 no relatório. O log diz se o app abriu nativo em Wayland ou pelo XWayland. Em Wayland o app roda como usuário comum (uid 1000), a tela tem 1280x720 (o `screenshot_size` não vale) e o app fica maximizado. Cliques e teclas usam xdotool, que só existe em X11: lá só entram as telas sem ações ou só com `wait`.
+
+### Congelamento
+
+Antes de cada captura, as janelas do app precisam responder ao `_NET_WM_PING` (o mesmo teste que faz o GNOME dizer "não está respondendo") em `test.freeze_timeout` segundos (padrão 5; 0 desliga). Se não responderem, a tela congelada é capturada, a pilha das threads é tirada antes de encerrar o app e vai para a seção "Congelamentos" do relatório:
+
+- .NET: `dotnet-stack` avulso, baixado uma vez para `~/.cache/malote/tools`;
+- outros: `eu-stack` (ou `gdb`).
+
+O app sempre roda numa sessão D-Bus. Com `test.ibus = true`, o IBus também sobe na sessão, como num desktop de verdade.
+
+App nativo em Wayland não responde a `_NET_WM_PING`: lá o congelamento só é verificado em apps que usam XWayland.
+
+### Impressão
+
+```toml
+[test.print]
+command = "meuapp --imprimir relatorio.xml"
+timeout = 60
+```
+
+O alvo tem uma impressora virtual `PDF` (CUPS + cups-pdf) como padrão (`PRINTER=PDF`). O comando roda com um X virtual, e o passo `impressão` passa se sair um PDF não vazio. A 1ª página e o PDF vão para o relatório. Se o comando não terminar sozinho, ele é encerrado no `timeout`, e o que vale é o PDF.
+
+### Fixtures e porta serial
+
+Processos ou contêineres que sobem antes do smoke e descem antes da remoção, para o app ter com quem falar:
+
+```toml
+# processo dentro do contêiner de teste
+[[test.fixtures]]
+name = "api"
+command = "python3 -m http.server 8080"
+ready = "test -e /tmp/pronto"   # opcional: só segue quando passar (até 30 s)
+
+# contêiner próprio, na mesma rede do contêiner de teste (127.0.0.1 é o mesmo)
+[[test.fixtures]]
+name = "equipamento"
+image = "docker.io/library/python:3.13-slim"
+mount = "simulador"             # pasta do projeto, montada em /fixture
+command = "python simulador.py --porta 50000"
+env = { MODO = "demo" }
+
+# porta serial virtual: o app abre /dev/ttyUSB0, a fixture conecta em 127.0.0.1:7000
+[test.serial]
+device = "/dev/ttyUSB0"
+port = 7000
+```
+
+A porta serial é um `socat`: quando a fixture conecta na porta TCP, ele cria o pty com o nome de `device`, que é o nome que o app procura (`/dev/ttyUSB*`, `/dev/ttyACM*`). As fixtures recebem `MALOTE_SERIAL_HOST`, `MALOTE_SERIAL_PORT` e `MALOTE_SERIAL_DEVICE`. Os logs das fixtures aparecem no passo `fixtures` do relatório.
+
 ### Rede
 
 Se a imagem do alvo ou a instalação do pacote falha por erro de rede (DNS, espelho fora do ar), o malote tenta de novo até 3 vezes. Se continuar falhando, o alvo aparece como `infra` no relatório, separado das falhas do app. O código de saída continua diferente de zero, porque o alvo ficou sem teste.

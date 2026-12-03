@@ -6,7 +6,8 @@ from pathlib import Path
 
 from jinja2 import Environment, PackageLoader
 
-STEPS = ["imagem", "pacote", "instalação", "binário", "ldd", "desktop", "smoke", "tela", "visual", "remoção"]
+STEPS = ["imagem", "pacote", "instalação", "binário", "ldd", "desktop", "fixtures", "smoke", "impressão", "tela",
+         "visual", "remoção"]
 
 
 def shots_of(r: dict) -> list[dict]:
@@ -19,13 +20,19 @@ def shots_of(r: dict) -> list[dict]:
 
 
 def gallery(results: list[dict], references: dict[str, str]) -> list[dict]:
-    """Agrupa as capturas por (tela, locale) para comparar as distros lado a lado."""
+    """Agrupa as capturas por (tela, locale): distros lado a lado e, em cada distro, X11 ao lado de Wayland."""
     groups: dict[tuple[str, str], list[dict]] = {}
     for r in results:
         is_ref = r["target"] == references.get(r.get("platform", "linux"))
-        for s in shots_of(r):
-            groups.setdefault((s["screen"], s["locale"]), []).append(s | {"target": r["target"], "is_ref": is_ref})
-    return [{"screen": sc, "locale": loc, "shots": v} for (sc, loc), v in groups.items()]
+        for s in sorted(shots_of(r), key=lambda s: s.get("display", "x11") != "x11"):
+            groups.setdefault((s["screen"], s["locale"]), []).append(
+                {"display": "x11"} | s | {"target": r["target"], "is_ref": is_ref})
+    out = []
+    for (sc, loc), shots in groups.items():
+        order = {r["target"]: i for i, r in enumerate(results)}
+        shots.sort(key=lambda s: (order[s["target"]], s["display"] != "x11"))
+        out.append({"screen": sc, "locale": loc, "shots": shots})
+    return out
 
 
 def _font_name(match: str) -> str:
@@ -63,6 +70,9 @@ def write(report_dir: Path, data: dict) -> Path:
     data.setdefault("runtime", [])
     data["gallery"] = gallery(data["results"], data["references"])
     data["fonts"] = font_table(data["results"], data["references"])
+    data["multi_display"] = len({s["display"] for g in data["gallery"] for s in g["shots"]}) > 1
+    data["prints"] = [r | {"print": r["print"]} for r in data["results"] if r.get("print")]
+    data["freezes"] = [f | {"target": r["target"]} for r in data["results"] for f in r.get("freezes") or []]
     data["infra_count"] = sum(1 for r in data["results"] if any(s["status"] == "infra" for s in r["steps"]))
 
     env = Environment(loader=PackageLoader("malote.report"), autoescape=True)

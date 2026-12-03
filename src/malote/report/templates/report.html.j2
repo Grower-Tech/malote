@@ -96,8 +96,8 @@
   <div class="shots">
     {% for s in g.shots %}
     <figure>
-      <img src="shots/{{ s.file }}" alt="tela {{ s.screen }} em {{ s.target }} ({{ s.locale }})" loading="lazy">
-      <figcaption>{{ s.target }}{% if s.is_ref %} (referência){% elif s.visual %} · SSIM {{ s.visual.ssim }} · pHash Δ{{ s.visual.phash_distance }}{% if s.visual.note %} · {{ s.visual.note }}{% endif %}{% endif %}</figcaption>
+      <img src="shots/{{ s.file }}" alt="tela {{ s.screen }} em {{ s.target }} ({{ s.locale }}, {{ s.display }})" loading="lazy">
+      <figcaption>{{ s.target }}{% if multi_display %} · {{ s.display }}{% endif %}{% if s.is_ref %} (referência){% elif s.visual %} · SSIM {{ s.visual.ssim }} · pHash Δ{{ s.visual.phash_distance }}{% if s.visual.note %} · {{ s.visual.note }}{% endif %}{% endif %}</figcaption>
     </figure>
     {% if s.visual and s.visual.diff_image %}
     <figure>
@@ -108,6 +108,29 @@
     {% endfor %}
   </div>
   {% endfor %}
+
+  {% if freezes %}
+  <h2>Congelamentos</h2>
+  <p class="meta">o app parou de responder ao _NET_WM_PING antes da captura; a pilha foi tirada antes de encerrá-lo</p>
+  {% for f in freezes %}
+  <details open>
+    <summary><span class="pill fail">congelou</span> {{ f.target }} · {{ f.display }} · {{ f.locale }} · tela {{ f.screen }}</summary>
+    <pre>{{ f.stack or "(pilha indisponível)" }}</pre>
+  </details>
+  {% endfor %}
+  {% endif %}
+
+  {% if prints %}
+  <h2>Impressão</h2>
+  <div class="shots">
+    {% for r in prints %}
+    <figure>
+      {% if r.print.page %}<img src="shots/{{ r.print.page }}" alt="1ª página impressa em {{ r.target }}" loading="lazy">{% endif %}
+      <figcaption>{{ r.target }} · {{ r.print.pages or "?" }} página(s) · {{ (r.print.bytes / 1024) | round(1) }} KB · <a href="shots/{{ r.print.pdf }}">PDF</a></figcaption>
+    </figure>
+    {% endfor %}
+  </div>
+  {% endif %}
 
   {% if fonts %}
   <h2>Fontes</h2>

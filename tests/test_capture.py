@@ -10,7 +10,8 @@ from malote.report import html, merge
 from malote.runners import Shot, Step, TargetResult
 from malote.runners.base import is_network_error, retry_network
 from malote.runners.capture import (
-    action_shell, fc_match_command, filter_ldd, font_differences, parse_fc_match, sessions, shot_file,
+    action_shell, capture_command, container_fixture_args, fc_match_command, filter_ldd, font_differences,
+    local_fixture_command, parse_fc_match, parse_freeze, parse_print, serial_command, sessions, shot_file,
 )
 
 
@@ -111,8 +112,8 @@ def test_compare_per_locale_and_screen(tmp_path):
     pipeline._compare_screens(p, results, shots)
     fed = results[1]
     by_key = {s.key: s.visual for s in fed.screens}
-    assert by_key[("C.UTF-8", "inicial")]["passed"]
-    assert not by_key[("pt_BR.UTF-8", "sobre")]["passed"]
+    assert by_key[("x11", "C.UTF-8", "inicial")]["passed"]
+    assert not by_key[("x11", "pt_BR.UTF-8", "sobre")]["passed"]
     assert fed.visual["screen"] == "sobre" and fed.visual["locale"] == "pt_BR.UTF-8"
     assert (shots / "fedora-44--pt-BR-UTF-8--sobre.diff.png").exists()
     assert results[0].visual is None  # referência
@@ -239,3 +240,112 @@ def test_report_font_table(tmp_path):
                                  "references": {"linux": "debian-12"}, "results": results, "packages": [],
                                  "skipped": {}, "depends": {}, "unresolved": {}}).read_text(encoding="utf-8")
     assert "<h2>Fontes</h2>" in page and '<span class="pill fail">Noto Sans</span>' in page
+
+
+# --- Wayland ---
+
+def test_displays_and_wayland_screens():
+    m = manifest(displays=["x11", "wayland"], screens=[
+        {"name": "clique", "actions": ["click 1 2"]},
+        {"name": "espera", "actions": ["wait 1"]},
+        {"name": "demo", "args": "--demo"},
+    ])
+    assert [s.name for s in m.test.screens_for("x11")] == ["clique", "espera", "demo"]
+    # xdotool não existe em Wayland: só telas sem clique/tecla
+    assert [s.name for s in m.test.screens_for("wayland")] == ["espera", "demo"]
+    assert manifest().test.displays == ["x11"]
+    with pytest.raises(ValidationError):
+        manifest(displays=["x11", "x11"])
+    with pytest.raises(ValidationError):
+        manifest(displays=["mir"])
+
+
+def test_wayland_file_and_command():
+    assert shot_file("arch", "C.UTF-8", "inicial", "wayland") == "arch--wayland--C-UTF-8--inicial.png"
+    assert shot_file("arch", "C.UTF-8", "inicial") == "arch--C-UTF-8--inicial.png"
+    wl = capture_command("wayland", "800x500", 5, "/tmp/o", "pt_BR.UTF-8", "/tmp/p.sh", "app --x")
+    assert wl == "sh /tmp/capture-wayland.sh 5 /tmp/o pt_BR.UTF-8 /tmp/p.sh 'app --x'"
+    assert capture_command("x11", "800x500", 5, "/tmp/o", "C.UTF-8", "/tmp/p.sh", "app").startswith(
+        "sh /tmp/capture.sh 800x500 5 ")
+
+
+def test_gallery_x11_next_to_wayland():
+    shots = lambda t: [  # noqa: E731
+        {"locale": "C.UTF-8", "screen": "inicial", "file": f"{t}-w.png", "visual": None, "display": "wayland"},
+        {"locale": "C.UTF-8", "screen": "inicial", "file": f"{t}-x.png", "visual": None, "display": "x11"},
+    ]
+    results = [{"target": t, "platform": "linux", "screens": shots(t)} for t in ["debian-12", "arch"]]
+    [group] = html.gallery(results, {"linux": "debian-12"})
+    assert [(s["target"], s["display"]) for s in group["shots"]] == [
+        ("debian-12", "x11"), ("debian-12", "wayland"), ("arch", "x11"), ("arch", "wayland")]
+
+
+# --- impressão ---
+
+def test_print_section_and_parse():
+    m = manifest(print={"command": "app --imprimir", "timeout": 30})
+    assert m.test.print.command == "app --imprimir"
+    assert parse_print("x\nMALOTE_PRINT pages=2 bytes=2545\n") == {"pages": 2, "bytes": 2545}
+    assert parse_print("MALOTE_PRINT pages=? bytes=10") == {"pages": None, "bytes": 10}
+    assert parse_print("malote: nenhum PDF gerado") is None
+
+
+def test_report_print_and_freeze(tmp_path):
+    page = html.write(tmp_path, {
+        "app": {"name": "d", "version": "1"}, "adapter": "x", "references": {}, "packages": [],
+        "skipped": {}, "depends": {}, "unresolved": {},
+        "results": [{"target": "fedora-44", "package": "p", "ok": False, "platform": "linux", "visual": None,
+                     "screenshot": None, "steps": [{"name": "impressão", "status": "ok", "log": "", "seconds": 1}],
+                     "print": {"pdf": "fedora-44--print.pdf", "page": "fedora-44--print.png", "pages": 1, "bytes": 2048},
+                     "freezes": [{"display": "x11", "locale": "C.UTF-8", "screen": "config",
+                                  "stack": "Thread 1: Monitor.Wait"}]}],
+    }).read_text(encoding="utf-8")
+    assert "<h2>Impressão</h2>" in page and "fedora-44--print.png" in page and "2.0 KB" in page
+    assert "<h2>Congelamentos</h2>" in page and "tela config" in page and "Monitor.Wait" in page
+    assert "<th>impressão</th>" in page
+
+
+# --- congelamento ---
+
+def test_parse_freeze():
+    out = ("malote: sem resposta ao _NET_WM_PING em 5s: App\nMALOTE_FROZEN screen=config\n"
+           "MALOTE_STACK_BEGIN\n--- pid 42: app\nThread 1\nMALOTE_STACK_END\nlog do app\n")
+    assert parse_freeze(out) == ("config", "--- pid 42: app\nThread 1")
+    assert parse_freeze("malote: 1 janela(s) responderam ao _NET_WM_PING") is None
+    assert manifest().test.freeze_timeout == 5 and not manifest().test.ibus
+
+
+# --- fixtures e serial ---
+
+def test_fixture_validation():
+    with pytest.raises(ValidationError):
+        manifest(fixtures=[{"name": "sim", "command": "x", "mount": "sim"}])  # mount sem image
+    with pytest.raises(ValidationError):
+        manifest(fixtures=[{"name": "a", "command": "x"}, {"name": "a", "command": "y"}])
+    with pytest.raises(ValidationError):
+        manifest(serial={"device": "/tmp/../dev/x"})
+    assert manifest(serial={}).test.serial.device == "/dev/ttyUSB0"
+
+
+def test_serial_and_local_fixture_commands():
+    m = manifest(serial={"device": "/dev/ttyUSB0", "port": 7100},
+                 fixtures=[{"name": "sim", "command": "simulador --porta 50000", "env": {"MODO": "a b"}}])
+    cmd = serial_command(m.test.serial)
+    assert "tcp-listen:7100" in cmd and "link=/dev/ttyUSB0" in cmd and "mode=666" in cmd
+    local = local_fixture_command(m.test.fixtures[0], m.test.serial)
+    assert "MODO='a b'" in local and "MALOTE_SERIAL_PORT=7100" in local
+    assert "'simulador --porta 50000'" in local and local.endswith("echo $!")
+
+
+def test_container_fixture_args(tmp_path):
+    (tmp_path / "sim").mkdir()
+    m = manifest(serial={}, fixtures=[{"name": "sim", "image": "docker.io/library/python:3.13-slim",
+                                       "command": "python sim.py", "mount": "sim"}])
+    args = container_fixture_args(m.test.fixtures[0], m.test.serial, "malote-test-x", tmp_path, "malote=1")
+    assert args[:2] == ["run", "-d"]
+    assert "--network" in args and args[args.index("--network") + 1] == "container:malote-test-x"
+    assert f"{(tmp_path / 'sim').resolve()}:/fixture:ro" in args
+    assert "MALOTE_SERIAL_PORT=7000" in args
+    assert args[-5:] == ["--entrypoint", "sh", "docker.io/library/python:3.13-slim", "-c", "python sim.py"]
+    with pytest.raises(FileNotFoundError):
+        container_fixture_args(m.test.fixtures[0].model_copy(update={"mount": "nada"}), None, "c", tmp_path, "l")
