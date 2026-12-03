@@ -1,6 +1,8 @@
 FROM {{BASE}}
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      xvfb openbox imagemagick x11-utils dbus dbus-x11 fonts-dejavu-core \
-      desktop-file-utils binutils procps libgl1-mesa-dri libegl-mesa0 libglx-mesa0 apt-file ca-certificates \
+# a imagem mínima do Ubuntu descarta traduções (/usr/share/locale) dos pacotes instalados depois
+RUN rm -f /etc/dpkg/dpkg.cfg.d/excludes \
+ && apt-get update && apt-get install -y --no-install-recommends \
+      xvfb openbox imagemagick x11-utils xdotool dbus dbus-x11 fonts-dejavu-core locales \
+      fontconfig desktop-file-utils binutils procps libgl1-mesa-dri libegl-mesa0 libglx-mesa0 apt-file ca-certificates \
  && apt-file update

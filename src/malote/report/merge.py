@@ -41,7 +41,10 @@ def merge(inputs: list[Path], out: Path) -> Path:
             if r["target"] in seen:
                 raise ValueError(f"alvo {r['target']} aparece em mais de um relatório")
             seen.add(r["target"])
-            for name in (r.get("screenshot"), (r.get("visual") or {}).get("diff_image")):
+            names = {r.get("screenshot"), (r.get("visual") or {}).get("diff_image")}
+            for s in html.shots_of(r):
+                names |= {s["file"], (s.get("visual") or {}).get("diff_image")}
+            for name in names:
                 src = src_shots / name if name else None
                 if src and src.exists() and src.resolve() != (shots / name).resolve():
                     shutil.copy2(src, shots / name)
@@ -56,4 +59,5 @@ def merge(inputs: list[Path], out: Path) -> Path:
         "skipped": _union([d.get("skipped", {}) for d in datas]),
         "depends": _union([d.get("depends", {}) for d in datas]),
         "unresolved": _union([d.get("unresolved", {}) for d in datas]),
+        "runtime": sorted({k for d in datas for k in d.get("runtime", [])}),
     })

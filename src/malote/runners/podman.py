@@ -8,7 +8,8 @@ from pathlib import Path
 from .. import podman
 from ..manifest import Manifest
 from ..targets.registry import Target
-from .base import Log, Runner, StepRecorder, TargetResult
+from .base import Log, Runner, Shot, Step, StepRecorder, TargetResult, retry_network
+from .capture import FONT_FAMILIES, fc_match_command, filter_ldd, locale_slug, parse_fc_match, sessions, shot_file
 
 
 def _check(r: podman.Result) -> tuple[str, str]:
@@ -21,23 +22,32 @@ class PodmanRunner(Runner):
     def __init__(self) -> None:
         self.images: dict[str, str] = {}
 
-    def prepare(self, targets: list[Target], parallel: int, log: Log, verbose: bool) -> dict[str, str]:
+    def prepare(self, targets: list[Target], parallel: int, log: Log, verbose: bool) -> dict[str, Step]:
         log(f"[imagens] preparando {', '.join(t.name for t in targets)}")
 
-        def one(t: Target) -> str | Exception:
-            try:
-                return podman.ensure_image(f"target-{t.name}", t.containerfile(), verbose=verbose)
-            except podman.PodmanError as e:
-                return e
+        def one(t: Target) -> tuple[str, str]:
+            tag = ""
 
-        failed = {}
+            def attempt() -> tuple[bool, str]:
+                nonlocal tag
+                try:
+                    tag = podman.ensure_image(f"target-{t.name}", t.containerfile(), verbose=verbose)
+                    return True, tag
+                except podman.PodmanError as e:
+                    return False, str(e)[-4000:]
+
+            status, out = retry_network(attempt)
+            return status, (tag if status == "ok" else out)
+
+        failed: dict[str, Step] = {}
         with ThreadPoolExecutor(max_workers=parallel) as ex:
-            for t, tag in zip(targets, ex.map(one, targets)):
-                if isinstance(tag, Exception):
-                    failed[t.name] = str(tag)[-4000:]
-                    log(f"[imagens] {t.name}: FALHOU, alvo será marcado como falha")
-                else:
-                    self.images[t.name] = tag
+            for t, (status, out) in zip(targets, ex.map(one, targets)):
+                if status == "ok":
+                    self.images[t.name] = out
+                    continue
+                failed[t.name] = Step("imagem", status, out)
+                why = "erro de rede (infra)" if status == "infra" else "FALHOU"
+                log(f"[imagens] {t.name}: {why}, alvo não será testado")
         return failed
 
     def run(self, target: Target, pkg: Path, m: Manifest, launch_cmd: str, shots: Path) -> TargetResult:
@@ -51,8 +61,11 @@ class PodmanRunner(Runner):
             remote_pkg = f"/tmp/{pkg.name}"
             c.copy_in(pkg, remote_pkg)
 
-            if not steps.run("instalação", lambda: _check(c.exec(fam.install.format(pkg=remote_pkg), timeout=900))):
-                steps.skip(*after_install, reason="instalação falhou")
+            def install() -> tuple[bool, str]:
+                r = c.exec(fam.install.format(pkg=remote_pkg), timeout=900)
+                return r.ok, r.output
+            if not steps.run("instalação", lambda: retry_network(install)):
+                steps.skip(*after_install, reason="instalação não concluída")
                 return result
 
             c.exec(f"{fam.list_files.format(name=name)} | while read -r f; do [ -f \"$f\" ] && echo \"$f\"; done > /tmp/files.txt")
@@ -61,7 +74,12 @@ class PodmanRunner(Runner):
 
             def ldd():
                 r = c.exec('while read -r f; do ldd "$f" 2>/dev/null | grep "not found" | sed "s|^|$f: |"; done < /tmp/files.txt')
-                return ("fail", r.stdout) if r.stdout.strip() else ("ok", "nenhuma biblioteca faltando")
+                missing, ignored = filter_ldd(r.stdout, m.deps.ignored(target.format))
+                note = ("\n\nopcionais (deps.optional / deps.overrides." + target.format + ".ignore):\n"
+                        + "\n".join(ignored)) if ignored else ""
+                if missing:
+                    return "fail", "\n".join(missing) + note
+                return "ok", "nenhuma biblioteca faltando" + note
             steps.run("ldd", ldd)
 
             def desktop():
@@ -86,17 +104,33 @@ class PodmanRunner(Runner):
             def screen():
                 with resources.as_file(resources.files("malote.runners.scripts") / "capture.sh") as script:
                     c.copy_in(script, "/tmp/capture.sh")
-                r = c.exec(
-                    f"sh /tmp/capture.sh {m.test.screenshot_size} {m.test.startup_wait} /tmp/shot.png {shlex.quote(launch_cmd)}",
-                    timeout=m.test.startup_wait + 120,
-                )
-                if not r.ok:
-                    return "fail", r.output
-                dest = shots / f"{target.name}.png"
-                if not c.copy_out("/tmp/shot.png", dest):
-                    return "fail", "screenshot não foi gerado\n" + r.output
-                result.screenshot = dest.name
-                return "ok", r.output
+                # que fonte cada família vira nesta distro: explica divergência visual entre alvos
+                result.fonts = parse_fc_match(c.exec(fc_match_command(FONT_FAMILIES + m.test.fonts)).stdout)
+                runs = sessions(m.test.screens)
+                for i, s in enumerate(runs):
+                    c.exec(f"printf %s {shlex.quote(s.script)} > /tmp/plan-{i}.sh")
+                status, logs = "ok", []
+                for loc in m.test.locales:
+                    out = f"/tmp/shots/{locale_slug(loc)}"
+                    for i, s in enumerate(runs):
+                        r = c.exec(
+                            f"sh /tmp/capture.sh {m.test.screenshot_size} {m.test.startup_wait} {out} "
+                            f"{shlex.quote(loc)} /tmp/plan-{i}.sh {shlex.quote(s.command(launch_cmd))}",
+                            timeout=m.test.startup_wait + s.seconds + 120,
+                        )
+                        got = []
+                        for name in s.screens:
+                            dest = shots / shot_file(target.name, loc, name)
+                            if c.copy_out(f"{out}/{name}.png", dest):
+                                result.screens.append(Shot(loc, name, dest.name))
+                                got.append(name)
+                        if not r.ok or len(got) < len(s.screens):
+                            status = "fail"
+                        args = f" {s.args}" if s.args else ""
+                        logs.append(f"[{loc}{args}] telas: {', '.join(got) or 'nenhuma'} (código {r.returncode})\n{r.output}")
+                if result.screens:
+                    result.screenshot = result.screens[0].file
+                return status, "\n\n".join(logs)
             if m.app.gui:
                 steps.run("tela", screen)
             else:
