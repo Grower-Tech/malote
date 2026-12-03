@@ -39,8 +39,15 @@ def finalize(project: Path, stage: Path, m: Manifest) -> None:
 
 
 def launch_command(stage: Path, m: Manifest) -> str:
+    """Exec do .desktop do app; com vários (ex.: app + monitor), prefere o que roda app.exe."""
+    found = []
     for f in sorted(apps_dir(stage).glob("*.desktop")):
         for line in f.read_text(encoding="utf-8").splitlines():
             if line.startswith("Exec="):
-                return FIELD_CODE.sub("", line[5:]).strip()
-    return m.app.exe
+                found.append(FIELD_CODE.sub("", line[5:]).strip())
+                break
+    for cmd in found:
+        program = cmd.split()[0].strip('"') if cmd.split() else ""
+        if Path(program).name == m.app.exe:
+            return cmd
+    return found[0] if found else m.app.exe

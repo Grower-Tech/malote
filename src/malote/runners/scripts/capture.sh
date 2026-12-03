@@ -29,10 +29,12 @@ XVFB=$!
 export DISPLAY=:99
 for _ in $(seq 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
 if ! xdpyinfo >/dev/null 2>&1; then echo "Xvfb não subiu"; cat /tmp/xvfb.log; exit 3; fi
-# sem decoração e fixo em (0,0): a barra de título usa a fonte da distro e deslocaria a janela inteira
+# sem decoração e fixo em (0,0): a barra de título usa a fonte da distro e deslocaria a janela inteira;
+# sem keepBorder o openbox mantém a borda do tema da distro mesmo sem decoração (linha de 1 px no Fedora)
 cat > /tmp/openbox-rc.xml <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <openbox_config xmlns="http://openbox.org/3.4/rc">
+  <theme><keepBorder>no</keepBorder></theme>
   <applications>
     <application class="*">
       <decor>no</decor>

@@ -138,3 +138,29 @@ def test_pattern_commands_format():
     for t in ["debian-12", "fedora-44", "opensuse-tw", "arch"]:
         cmd = get(t).family.resolve_pattern.format(regex=runtime.ICU.regex, glob=runtime.ICU.glob)
         assert "libicuuc" in cmd and "{" not in cmd.replace("%{name}", "").replace("{ gsub", "")
+
+
+def test_runtime_avalonia_x11(tmp_path):
+    stage = dotnet_stage(tmp_path, {"System.Globalization.Invariant": True}, extra=["Avalonia.X11.dll"])
+    assert [lib.name for lib in runtime.detect(stage)] == ["openssl", "x11", "ice", "sm", "fontconfig"]
+
+
+def test_avalonia_libs_rpm_direct_and_no_duplicates(monkeypatch):
+    monkeypatch.setattr(resolver, "query_target", lambda t, image, queries: {k: "x" for k in queries})
+    m = Manifest.model_validate({"app": {"name": "a", "version": "1"}})
+    res = resolver.resolve(m, {"libfontconfig.so.1"}, [get("fedora-44")], images={"fedora-44": "x"},
+                           runtime=runtime.AVALONIA_X11)
+    assert res.depends["rpm"] == [
+        "libfontconfig.so.1()(64bit)", "libX11.so.6()(64bit)", "libICE.so.6()(64bit)", "libSM.so.6()(64bit)",
+    ]
+
+
+def test_optional_applies_to_every_format(monkeypatch):
+    monkeypatch.setattr(resolver, "query_target", lambda t, image, queries: {k: "pkg-" + k for k in queries})
+    m = Manifest.model_validate({"app": {"name": "a", "version": "1"},
+                                 "deps": {"optional": ["liblttng-ust.so.0", "icu"]}})
+    targets = [get("debian-12"), get("fedora-44"), get("arch")]
+    res = resolver.resolve(m, {"liblttng-ust.so.0", "libc.so.6"}, targets, images={t.name: "x" for t in targets},
+                           runtime=[runtime.ICU])
+    assert res.depends == {"archlinux": ["pkg-libc.so.6"], "deb": ["pkg-libc.so.6"], "rpm": ["libc.so.6()(64bit)"]}
+    assert m.deps.ignored("deb") == {"liblttng-ust.so.0", "icu"}

@@ -7,8 +7,11 @@ from pydantic import ValidationError
 from malote import pipeline
 from malote.manifest import MANIFEST_NAME, Manifest
 from malote.report import html, merge
-from malote.runners import Shot, TargetResult
-from malote.runners.capture import action_shell, filter_ldd, plan, shot_file
+from malote.runners import Shot, Step, TargetResult
+from malote.runners.base import is_network_error, retry_network
+from malote.runners.capture import (
+    action_shell, fc_match_command, filter_ldd, font_differences, parse_fc_match, sessions, shot_file,
+)
 
 
 def manifest(**test):
@@ -19,8 +22,8 @@ def test_defaults_keep_single_capture():
     m = manifest()
     assert m.test.locales == ["C.UTF-8"]
     assert m.test.screen_names == ["inicial"]
-    script, secs = plan(m.test.screens)
-    assert script == "shot inicial\n" and secs == 0
+    [only] = sessions(m.test.screens)
+    assert only.script == "shot inicial\n" and only.seconds == 0 and only.command("app") == "app"
 
 
 def test_screens_plan():
@@ -29,7 +32,9 @@ def test_screens_plan():
         {"name": "fim", "actions": ["dclick 1 2"]},
     ])
     assert m.test.screen_names == ["inicial", "sobre", "fim"]
-    script, secs = plan(m.test.screens)
+    [main] = sessions(m.test.screens)
+    script, secs = main.script, main.seconds
+    assert main.screens == ["inicial", "sobre", "fim"]
     lines = script.splitlines()
     assert lines[0] == "shot inicial"
     assert lines[1].startswith("xdotool mousemove --sync 10 20 click 1")
@@ -137,3 +142,100 @@ def test_report_gallery_and_merge(tmp_path):
     assert (tmp_path / "out/shots/debian-12--pt-BR-UTF-8--inicial.png").exists()
     data = json.loads((tmp_path / "out/results.json").read_text(encoding="utf-8"))
     assert data["runtime"] == ["icu (libicuuc.so.*)"]
+
+
+def test_screen_with_args_gets_own_session():
+    m = manifest(screens=[
+        {"name": "config", "actions": ["key F2"]},
+        {"name": "demo", "args": "--demo 'modo rápido'", "actions": ["wait 2"]},
+    ])
+    main, demo = sessions(m.test.screens)
+    assert main.screens == ["inicial", "config"] and main.args is None
+    assert demo.screens == ["demo"] and demo.script == "sleep 2\nshot demo\n"
+    assert demo.command("/usr/bin/app") == "/usr/bin/app --demo 'modo rápido'"
+    assert m.test.screen_names == ["inicial", "config", "demo"]
+
+
+def test_invalid_args():
+    with pytest.raises(ValidationError):
+        manifest(screens=[{"name": "x", "args": "--a 'sem fim"}])
+
+
+def test_fc_match_parse_and_diff():
+    cmd = fc_match_command(["sans-serif", "Minha Fonte"])
+    assert "fc-match" in cmd and "'Minha Fonte'" in cmd
+    out = "sans-serif\tNoto Sans (/usr/share/fonts/noto/NotoSans.ttf)\nserif\t\nmonospace\tDejaVu Sans Mono (/x)\n"
+    fonts = parse_fc_match(out)
+    assert fonts == {"sans-serif": "Noto Sans (/usr/share/fonts/noto/NotoSans.ttf)", "monospace": "DejaVu Sans Mono (/x)"}
+    ref = {"sans-serif": "DejaVu Sans (/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf)",
+           "monospace": "DejaVu Sans Mono (/outro/caminho)"}
+    # o caminho muda entre distros; só o nome da família conta
+    assert font_differences(fonts, ref) == [
+        "sans-serif: Noto Sans (/usr/share/fonts/noto/NotoSans.ttf) ≠ DejaVu Sans (/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf)"
+    ]
+
+
+def test_divergence_note_names_font(tmp_path):
+    (tmp_path / MANIFEST_NAME).write_text(
+        '[app]\nname = "a"\nversion = "1"\n[linux]\ninput = "prebuilt"\nprebuilt = "x"\n'
+        '[targets]\nlinux = ["debian-12", "fedora-44"]\n', encoding="utf-8")
+    p = pipeline.Project.open(tmp_path, log=lambda _: None)
+    results = []
+    for target, color, font in [("debian-12", (255, 255, 255), "DejaVu Sans"), ("fedora-44", (0, 0, 0), "Noto Sans")]:
+        name = shot_file(target, "C.UTF-8", "inicial")
+        _png(tmp_path / name, color)
+        r = TargetResult(target, "p", screens=[Shot("C.UTF-8", "inicial", name)])
+        r.fonts = {"sans-serif": f"{font} (/f.ttf)"}
+        results.append(r)
+    pipeline._compare_screens(p, results, tmp_path)
+    assert "fontes diferentes da referência: sans-serif: Noto Sans" in results[1].visual["note"]
+
+
+def test_retry_network():
+    calls, sleeps = [], []
+
+    def flaky():
+        calls.append(1)
+        return (len(calls) == 3), "Could not resolve host: download.opensuse.org"
+
+    assert retry_network(flaky, sleep=sleeps.append)[0] == "ok"
+    assert sleeps == [15, 30]
+
+    status, log = retry_network(lambda: (False, "Curl error (6): Couldn't resolve host"), sleep=lambda _: None)
+    assert status == "infra" and "infraestrutura" in log
+
+    calls.clear()
+
+    def broken():
+        calls.append(1)
+        return False, "E: Unable to locate package libfoo"
+
+    assert retry_network(broken, sleep=lambda _: None)[0] == "fail" and len(calls) == 1
+    assert is_network_error("Temporary failure resolving 'deb.debian.org'")
+    assert not is_network_error("dependency problems prevent configuration")
+
+
+def test_infra_is_not_ok_but_reported_apart(tmp_path):
+    r = TargetResult("opensuse-tw", None, [Step("imagem", "infra", "Could not resolve host")])
+    assert not r.ok and r.infra and r.to_dict()["infra"]
+    page = html.write(tmp_path, {
+        "app": {"name": "demo", "version": "1.0"}, "adapter": "x", "references": {},
+        "results": [r.to_dict()], "packages": [], "skipped": {}, "depends": {}, "unresolved": {},
+    }).read_text(encoding="utf-8")
+    assert 'class="pill infra"' in page and "erro de rede (infra)" in page
+
+
+def test_report_font_table(tmp_path):
+    results = [
+        {"target": "debian-12", "package": "p", "ok": True, "platform": "linux", "visual": None, "screenshot": None,
+         "fonts": {"sans-serif": "DejaVu Sans (/a.ttf)"}, "steps": []},
+        {"target": "fedora-44", "package": "p", "ok": True, "platform": "linux", "visual": None, "screenshot": None,
+         "fonts": {"sans-serif": "Noto Sans (/b.ttf)"}, "steps": []},
+    ]
+    table = html.font_table(results, {"linux": "debian-12"})
+    assert table["targets"] == ["debian-12", "fedora-44"]
+    assert [c["differs"] for c in table["rows"][0]["cells"]] == [False, True]
+    page = html.write(tmp_path, {"app": {"name": "d", "version": "1"}, "adapter": "x",
+                                 "references": {"linux": "debian-12"}, "results": results, "packages": [],
+                                 "skipped": {}, "depends": {}, "unresolved": {}}).read_text(encoding="utf-8")
+    assert "<h2>Fontes</h2>" in page and '<span class="pill fail">Noto Sans</span>' in page

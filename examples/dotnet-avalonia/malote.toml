@@ -13,12 +13,8 @@ linux = ["debian-12", "debian-13", "ubuntu-24.04", "fedora-44", "opensuse-tw", "
 smoke = ["dotnet-hello --version"]
 screenshot_size = "800x500"
 
-# Avalonia abre X11 e fontconfig via P/Invoke (dlopen)
-[deps.overrides.deb]
-extra = ["libx11-6", "libice6", "libsm6", "libfontconfig1"]
-
-[deps.overrides.rpm]
-extra = ["libX11.so.6()(64bit)", "libICE.so.6()(64bit)", "libSM.so.6()(64bit)", "libfontconfig.so.1()(64bit)"]
-
-[deps.overrides.archlinux]
-extra = ["libx11", "libice", "libsm", "fontconfig"]
+# Avalonia abre X11, ICE, SM e fontconfig via P/Invoke (dlopen): o malote detecta pelo
+# Avalonia.X11.dll e declara sozinho, sem deps.overrides.
+# Biblioteca opcional do .NET que não precisa estar instalada (tracing via LTTng):
+[deps]
+optional = ["liblttng-ust.so.0", "liblttng-ust.so.1"]

@@ -88,7 +88,7 @@ def resolve(
     res = Resolution()
     for fmt in sorted({t.format for t in targets}):
         override = m.deps.overrides.get(fmt)
-        ignore = set(override.ignore if override else [])
+        ignore = m.deps.ignored(fmt)
         deps: list[str] = []
         if m.deps.auto:
             direct: list[str] = []
@@ -98,7 +98,7 @@ def resolve(
                 dep = soname_dep(fmt, so)
                 direct.append(dep) if dep else ask_so.append(so)
             for lib in runtime:
-                if lib.name in ignore:
+                if lib.name in ignore or lib.glob in ignore or (lib.literal and lib.glob in sonames):
                     continue
                 dep = soname_dep(fmt, lib.glob) if lib.literal else None
                 direct.append(dep) if dep else ask_lib.append(lib)

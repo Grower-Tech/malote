@@ -32,6 +32,19 @@ OPENSSL = RuntimeLib("openssl", r"libssl\.so\.3", "libssl.so.3", "dotnet",
                      "System.Security.Cryptography e HTTPS do .NET")
 
 
+def _soname(name: str, so: str, runtime: str, why: str) -> RuntimeLib:
+    return RuntimeLib(name, re.escape(so), so, runtime, why)
+
+
+# o backend X11 do Avalonia abre essas por P/Invoke
+AVALONIA_X11 = [
+    _soname("x11", "libX11.so.6", "avalonia", "janela X11"),
+    _soname("ice", "libICE.so.6", "avalonia", "sessão X11 (ICE)"),
+    _soname("sm", "libSM.so.6", "avalonia", "sessão X11 (SM)"),
+    _soname("fontconfig", "libfontconfig.so.1", "avalonia", "busca de fontes do sistema"),
+]
+
+
 def _dotnet_runtime_config(stage: Path) -> dict:
     props: dict = {}
     for f in stage.rglob("*.runtimeconfig.json"):
@@ -57,4 +70,6 @@ def detect(stage: Path) -> list[RuntimeLib]:
         if not invariant and not app_local:
             libs.append(ICU)
         libs.append(OPENSSL)
+    if any(stage.rglob("Avalonia.X11.dll")):
+        libs += AVALONIA_X11
     return [lib for lib in libs if not _bundled(stage, lib)]

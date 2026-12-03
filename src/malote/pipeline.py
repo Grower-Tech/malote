@@ -12,6 +12,7 @@ from .deps import elf, resolver, runtime
 from .packaging import desktop, nfpm, prebuilt
 from .report import html
 from .runners import RUNNERS, PodmanRunner, Runner, Step, TargetResult
+from .runners.capture import font_differences
 from .targets.registry import TARGETS, Target
 from .vision.compare import compare
 
@@ -118,7 +119,7 @@ def build(p: Project) -> Path:
 @dataclass
 class Matrix:
     ready: list[Target]
-    failed: dict[str, str]  # alvo -> log da preparação
+    failed: dict[str, Step]  # alvo -> passo "imagem" que falhou (fail ou infra)
     runners: dict[str, Runner] = field(default_factory=dict)
 
     def podman_images(self) -> dict[str, str]:
@@ -128,7 +129,7 @@ class Matrix:
 
 def prepare(p: Project, targets: list[Target]) -> Matrix:
     runners: dict[str, Runner] = {}
-    failed: dict[str, str] = {}
+    failed: dict[str, Step] = {}
     for name in dict.fromkeys(t.runner for t in targets):
         runners[name] = RUNNERS[name]()
         group = [t for t in targets if t.runner == name]
@@ -175,15 +176,18 @@ def _compare_screens(p: Project, results: list[TargetResult], shots: Path) -> di
         for r in results:
             if r.platform != plat or r is ref:
                 continue
+            fonts = font_differences(r.fonts, ref.fonts)
             for shot in r.screens:
                 base = ref_shots.get(shot.key)
                 if base is None:
                     continue
                 cmp = compare(shots / base.file, shots / shot.file, p.m.test.mask, p.m.test.ssim_threshold,
                               diff_out=shots / shot.file.replace(".png", ".diff.png"))
+                if not cmp.passed and fonts:
+                    cmp.note = "; ".join(filter(None, [cmp.note, "fontes diferentes da referência: " + "; ".join(fonts)]))
                 shot.visual = cmp.to_dict() | {"locale": shot.locale, "screen": shot.screen}
                 p.log(f"[visual] {r.target} {shot.locale}/{shot.screen} vs {ref_name}: "
-                      f"SSIM {cmp.ssim} {'ok' if cmp.passed else 'DIVERGENTE'}")
+                      f"SSIM {cmp.ssim} {'ok' if cmp.passed else 'DIVERGENTE'}{' (' + cmp.note + ')' if cmp.note else ''}")
             compared = [s.visual for s in r.screens if s.visual]
             if compared:
                 # a coluna "visual" e o código de saída olham a pior comparação
@@ -204,14 +208,14 @@ def test(p: Project, matrix: Matrix, skipped: dict[str, str]) -> Path:
             return TargetResult(t.name, None, [Step("pacote", "fail", f"{pkg.name} não encontrado em dist/")], platform=t.platform)
         p.log(f"[teste] {t.name}: iniciando")
         r = matrix.runners[t.runner].run(t, pkg, p.m, launch, shots)
-        p.log(f"[teste] {t.name}: {'ok' if r.ok else 'FALHOU'}")
+        p.log(f"[teste] {t.name}: {'ok' if r.ok else 'erro de rede (infra)' if r.infra else 'FALHOU'}")
         return r
 
     with ThreadPoolExecutor(max_workers=p.m.targets.parallel) as ex:
         results = list(ex.map(one, matrix.ready))
     results += [
-        TargetResult(name, None, [Step("imagem", "fail", log)], platform=TARGETS[name].platform)
-        for name, log in matrix.failed.items()
+        TargetResult(name, None, [step], platform=TARGETS[name].platform)
+        for name, step in matrix.failed.items()
     ]
     references = _compare_screens(p, results, shots)
 

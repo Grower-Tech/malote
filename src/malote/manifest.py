@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 import tomllib
 from pathlib import Path
 from typing import Literal
@@ -57,7 +58,8 @@ class PlatformInput(BaseModel):
 
 
 class LinuxSection(PlatformInput):
-    pass
+    # globs relativos ao prebuilt que não entram no pacote (ex.: "instalar.sh")
+    exclude: list[str] = Field(default_factory=list)
 
 
 class WindowsSection(PlatformInput):
@@ -125,6 +127,18 @@ ACTION_RE = re.compile(
 class Screen(BaseModel):
     name: str
     actions: list[str] = Field(default_factory=list)
+    # com args, a tela é capturada numa execução própria do app: comando + args, depois as ações
+    args: str | None = None
+
+    @field_validator("args")
+    @classmethod
+    def _valid_args(cls, v: str | None) -> str | None:
+        if v is not None:
+            try:
+                shlex.split(v)
+            except ValueError as e:
+                raise ValueError(f"args inválido: {e}") from None
+        return v
 
     @field_validator("name")
     @classmethod
@@ -155,6 +169,8 @@ class TestSection(BaseModel):
     locales: list[str] = Field(default_factory=lambda: ["C.UTF-8"])
     # telas além da inicial, capturadas em sequência na mesma execução do app
     screens: list[Screen] = Field(default_factory=list)
+    # famílias consultadas com fc-match em cada alvo, além de sans-serif, serif e monospace
+    fonts: list[str] = Field(default_factory=list)
 
     @field_validator("screenshot_size")
     @classmethod
@@ -195,8 +211,15 @@ class DepsOverride(BaseModel):
 
 class DepsSection(BaseModel):
     auto: bool = True
+    # sonames (ou nomes de bibliotecas de runtime, ex. "icu") opcionais em todos os formatos:
+    # não viram dependência e não reprovam o ldd
+    optional: list[str] = Field(default_factory=list)
     # chave = formato (deb, rpm, archlinux, apk): um mesmo .deb serve Debian e Ubuntu
     overrides: dict[str, DepsOverride] = Field(default_factory=dict)
+
+    def ignored(self, fmt: str) -> set[str]:
+        override = self.overrides.get(fmt)
+        return set(self.optional) | set(override.ignore if override else [])
 
 
 class BuildSection(BaseModel):

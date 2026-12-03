@@ -4,5 +4,5 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN rm -f /etc/dpkg/dpkg.cfg.d/excludes \
  && apt-get update && apt-get install -y --no-install-recommends \
       xvfb openbox imagemagick x11-utils xdotool dbus dbus-x11 fonts-dejavu-core locales \
-      desktop-file-utils binutils procps libgl1-mesa-dri libegl-mesa0 libglx-mesa0 apt-file ca-certificates \
+      fontconfig desktop-file-utils binutils procps libgl1-mesa-dri libegl-mesa0 libglx-mesa0 apt-file ca-certificates \
  && apt-file update

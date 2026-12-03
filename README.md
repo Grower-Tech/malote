@@ -59,7 +59,14 @@ prebuilt = "build/release"
 
 - um executável: vai para `/usr/bin`;
 - uma pasta com `usr/`: copiada como raiz do sistema;
-- qualquer outra pasta: vai para `/usr/lib/<app>`, com um launcher em `/usr/bin`.
+- qualquer outra pasta: vai para `/usr/lib/<app>`, com um launcher em `/usr/bin`. Os `*.desktop` da raiz dela vão para `/usr/share/applications`, com `Exec`, `TryExec`, `Icon` e `Path` apontando para o lugar instalado.
+
+Arquivos que não devem entrar no pacote:
+
+```toml
+[linux]
+exclude = ["instalar.sh", "*.pdb"]
+```
 
 ## Alvos
 
@@ -91,7 +98,18 @@ Bibliotecas carregadas com `dlopen` não aparecem no ELF. As de runtimes conheci
 
 - .NET: ICU (exceto com `InvariantGlobalization` ou ICU embutido no app) e OpenSSL. O soname do ICU muda a cada versão, então o pacote é buscado por padrão (`libicuuc.so.*`) em cada alvo; no rpm, nomes diferentes entre Fedora e openSUSE viram dependência rica, `(libicu or libicu77)`.
 
-Para desligar uma delas, `ignore = ["icu"]` (ou `"openssl"`) em `[deps.overrides.<formato>]`. As demais precisam ser declaradas:
+- Avalonia (`Avalonia.X11.dll`): libX11, libICE, libSM e fontconfig.
+
+Para desligar uma delas, `ignore = ["icu"]` (ou `"openssl"`, `"x11"`, `"ice"`, `"sm"`, `"fontconfig"`) em `[deps.overrides.<formato>]`.
+
+Bibliotecas opcionais em qualquer formato (não viram dependência e não reprovam o `ldd`), por soname ou pelo nome acima:
+
+```toml
+[deps]
+optional = ["liblttng-ust.so.0"]  # tracing do .NET, pedido por libcoreclrtraceptprovider.so
+```
+
+As demais precisam ser declaradas:
 
 ```toml
 [deps.overrides.deb]
@@ -124,7 +142,21 @@ name = "salvar"
 actions = ["click 120 40", "type relatório.txt", "key Return", "wait 0.5"]
 ```
 
-Ações: `click X Y`, `dclick X Y`, `rclick X Y`, `key <teclas>`, `type <texto>`, `wait <segundos>`. A janela fica em (0,0) e sem decoração, então as coordenadas são as mesmas em todos os alvos.
+Ações: `click X Y`, `dclick X Y`, `rclick X Y`, `key <teclas>`, `type <texto>`, `wait <segundos>`. A janela fica em (0,0), sem decoração nem borda, então as coordenadas são as mesmas em todos os alvos.
+
+Uma tela com `args` é capturada numa execução própria do app, com esses argumentos a mais:
+
+```toml
+[[test.screens]]
+name = "demo"
+args = "--demo"
+```
+
+Para cada alvo o relatório mostra qual fonte o `fc-match` escolhe para sans-serif, serif e monospace (e as famílias de `test.fonts`). Quando uma tela diverge da referência e as fontes são diferentes, a diferença aparece junto do SSIM.
+
+### Rede
+
+Se a imagem do alvo ou a instalação do pacote falha por erro de rede (DNS, espelho fora do ar), o malote tenta de novo até 3 vezes. Se continuar falhando, o alvo aparece como `infra` no relatório, separado das falhas do app. O código de saída continua diferente de zero, porque o alvo ficou sem teste.
 
 ## Limitações
 
