@@ -4,7 +4,7 @@
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>enable</Nullable>
     <AssemblyName>dotnet-hello</AssemblyName>
-    <!-- evita depender de libicu, cujo soname muda a cada versão de distro -->
+    <!-- sem ICU; sem esta linha o malote detecta e declara o pacote do ICU de cada distro -->
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>

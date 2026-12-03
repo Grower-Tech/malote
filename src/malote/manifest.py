@@ -111,12 +111,50 @@ class Mask(BaseModel):
     h: int
 
 
+INITIAL_SCREEN = "inicial"
+
+# ações de [[test.screens]]; viram comandos xdotool na captura
+ACTION_RE = re.compile(
+    r"(?P<verb>click|dclick|rclick) (?P<x>\d+) (?P<y>\d+)"
+    r"|(?P<key>key) (?P<keys>[A-Za-z0-9_+ ]+)"
+    r"|(?P<type>type) (?P<text>.+)"
+    r"|(?P<wait>wait) (?P<secs>\d+(\.\d+)?)"
+)
+
+
+class Screen(BaseModel):
+    name: str
+    actions: list[str] = Field(default_factory=list)
+
+    @field_validator("name")
+    @classmethod
+    def _valid_name(cls, v: str) -> str:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", v) or v == INITIAL_SCREEN:
+            raise ValueError(f"nome de tela deve ser [a-z0-9_-] e diferente de {INITIAL_SCREEN!r}")
+        return v
+
+    @field_validator("actions")
+    @classmethod
+    def _valid_actions(cls, v: list[str]) -> list[str]:
+        for a in v:
+            if not ACTION_RE.fullmatch(a):
+                raise ValueError(
+                    f"ação inválida: {a!r} (use 'click X Y', 'dclick X Y', 'rclick X Y', 'key ctrl+s', "
+                    "'type texto' ou 'wait 1.5')"
+                )
+        return v
+
+
 class TestSection(BaseModel):
     smoke: list[str] = Field(default_factory=list)
     startup_wait: float = 5.0
     screenshot_size: str = "1280x800"
     ssim_threshold: float = 0.97
     mask: list[Mask] = Field(default_factory=list)
+    # a tela é capturada em cada locale; o primeiro é o padrão
+    locales: list[str] = Field(default_factory=lambda: ["C.UTF-8"])
+    # telas além da inicial, capturadas em sequência na mesma execução do app
+    screens: list[Screen] = Field(default_factory=list)
 
     @field_validator("screenshot_size")
     @classmethod
@@ -124,6 +162,30 @@ class TestSection(BaseModel):
         if not re.fullmatch(r"\d+x\d+", v):
             raise ValueError("screenshot_size deve ser LARGURAxALTURA, ex. 1280x800")
         return v
+
+    @field_validator("locales")
+    @classmethod
+    def _locales(cls, v: list[str]) -> list[str]:
+        if not v:
+            raise ValueError("test.locales precisa de pelo menos um locale")
+        for loc in v:
+            if not re.fullmatch(r"C|POSIX|C\.UTF-8|[a-z]{2,3}(_[A-Z]{2})?(\.[A-Za-z0-9-]+)?(@[a-z]+)?", loc):
+                raise ValueError(f"locale inválido: {loc!r} (ex.: pt_BR.UTF-8)")
+        if len(set(v)) != len(v):
+            raise ValueError("test.locales tem locale repetido")
+        return v
+
+    @field_validator("screens")
+    @classmethod
+    def _unique_screens(cls, v: list[Screen]) -> list[Screen]:
+        names = [s.name for s in v]
+        if len(set(names)) != len(names):
+            raise ValueError("test.screens tem nome repetido")
+        return v
+
+    @property
+    def screen_names(self) -> list[str]:
+        return [INITIAL_SCREEN, *(s.name for s in self.screens)]
 
 
 class DepsOverride(BaseModel):
@@ -195,6 +257,14 @@ smoke = []
 startup_wait = 5
 screenshot_size = "1280x800"
 ssim_threshold = 0.97
+# a tela é capturada em cada locale (o primeiro é o padrão)
+locales = ["C.UTF-8"]
+
+# Telas além da inicial: ações em sequência e captura no fim de cada tela.
+# Ações: click X Y, dclick X Y, rclick X Y, key ctrl+s, type texto, wait 1.5
+# [[test.screens]]
+# name = "sobre"
+# actions = ["key F1", "wait 1"]
 
 # Regiões ignoradas na comparação de telas
 # [[test.mask]]
@@ -203,7 +273,8 @@ ssim_threshold = 0.97
 # w = 200
 # h = 30
 
-# Dependências que o app carrega via dlopen e não aparecem no ELF:
+# Dependências que o app carrega via dlopen e não aparecem no ELF
+# (.NET: ICU e OpenSSL já são detectados; ignore = ["icu"] desliga um deles):
 # [deps.overrides.deb]
 # extra = ["libx11-6"]
 # [deps.overrides.rpm]

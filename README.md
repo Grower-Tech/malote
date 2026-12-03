@@ -87,7 +87,11 @@ O malote lê o `DT_NEEDED` dos binários e ignora as bibliotecas que o app já i
 - deb: consulta o `apt-file` em cada alvo. Se o nome do pacote muda entre distros, vira alternativa (`libgtk-3-0 | libgtk-3-0t64`).
 - arch: consulta o `pacman -F`.
 
-Bibliotecas carregadas com `dlopen` não aparecem no ELF e precisam ser declaradas:
+Bibliotecas carregadas com `dlopen` não aparecem no ELF. As de runtimes conhecidos são detectadas:
+
+- .NET: ICU (exceto com `InvariantGlobalization` ou ICU embutido no app) e OpenSSL. O soname do ICU muda a cada versão, então o pacote é buscado por padrão (`libicuuc.so.*`) em cada alvo; no rpm, nomes diferentes entre Fedora e openSUSE viram dependência rica, `(libicu or libicu77)`.
+
+Para desligar uma delas, `ignore = ["icu"]` (ou `"openssl"`) em `[deps.overrides.<formato>]`. As demais precisam ser declaradas:
 
 ```toml
 [deps.overrides.deb]
@@ -97,9 +101,30 @@ extra = ["libx11-6", "libgl1"]
 extra = ["libX11.so.6()(64bit)"]
 ```
 
+`ignore` também vale para o teste `ldd`: uma biblioteca ignorada que aparece como "not found" não reprova o alvo.
+
 ## Comparação de telas
 
-O app roda em Xvfb com openbox, com fonte, tema, locale e renderização por software fixos. A captura de cada alvo é comparada por SSIM com a do alvo de referência (`targets.reference`). Regiões dinâmicas podem ser ignoradas com `[[test.mask]]`.
+O app roda em Xvfb com openbox, com fonte, tema e renderização por software fixos. A captura de cada alvo é comparada por SSIM com a do alvo de referência (`targets.reference`). Regiões dinâmicas podem ser ignoradas com `[[test.mask]]`.
+
+O idioma é o único parâmetro que varia: o app é aberto uma vez por locale de `test.locales` (padrão `["C.UTF-8"]`), e o locale é gerado no contêiner se a distro não o tiver. Cada locale é comparado com o mesmo locale do alvo de referência.
+
+Além da tela inicial, outras telas podem ser capturadas na mesma execução, com ações em sequência:
+
+```toml
+[test]
+locales = ["C.UTF-8", "pt_BR.UTF-8"]
+
+[[test.screens]]
+name = "preferencias"
+actions = ["key ctrl+comma", "wait 1"]
+
+[[test.screens]]
+name = "salvar"
+actions = ["click 120 40", "type relatório.txt", "key Return", "wait 0.5"]
+```
+
+Ações: `click X Y`, `dclick X Y`, `rclick X Y`, `key <teclas>`, `type <texto>`, `wait <segundos>`. A janela fica em (0,0) e sem decoração, então as coordenadas são as mesmas em todos os alvos.
 
 ## Limitações
 

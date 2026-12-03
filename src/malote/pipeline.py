@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import adapters, manifest, podman
-from .deps import elf, resolver
+from .deps import elf, resolver, runtime
 from .packaging import desktop, nfpm, prebuilt
 from .report import html
 from .runners import RUNNERS, PodmanRunner, Runner, Step, TargetResult
@@ -142,8 +142,15 @@ def package(p: Project, matrix: Matrix) -> dict[str, Path]:
         raise FileNotFoundError("nada compilado ainda; rode `malote build` antes")
     scan = elf.scan(p.stage)
     p.log(f"[deps] {len(scan.external)} bibliotecas externas: {', '.join(sorted(scan.external)) or '-'}")
-    res = resolver.resolve(p.m, scan.external, targets, matrix.podman_images())
-    (p.work / "deps.json").write_text(json.dumps({"depends": res.depends, "unresolved": res.unresolved}, indent=2), encoding="utf-8", newline="\n")
+    libs = runtime.detect(p.stage)
+    for lib in libs:
+        p.log(f"[deps] {lib.runtime} carrega {lib.glob} em runtime: {lib.why}")
+    res = resolver.resolve(p.m, scan.external, targets, matrix.podman_images(), runtime=libs)
+    (p.work / "deps.json").write_text(json.dumps({
+        "depends": res.depends,
+        "unresolved": res.unresolved,
+        "runtime": [lib.key for lib in libs],
+    }, indent=2), encoding="utf-8", newline="\n")
     for t, sos in res.unresolved.items():
         p.log(f"[deps] aviso: {t} sem pacote para {', '.join(sos)}")
 
@@ -161,16 +168,26 @@ def _compare_screens(p: Project, results: list[TargetResult], shots: Path) -> di
         if ref_name is None:
             continue
         references[plat] = ref_name
-        ref = next((r for r in results if r.target == ref_name and r.screenshot), None)
+        ref = next((r for r in results if r.target == ref_name and r.screens), None)
         if ref is None:
             continue
+        ref_shots = {s.key: s for s in ref.screens}
         for r in results:
-            if r.platform != plat or not r.screenshot or r is ref:
+            if r.platform != plat or r is ref:
                 continue
-            cmp = compare(shots / ref.screenshot, shots / r.screenshot, p.m.test.mask, p.m.test.ssim_threshold,
-                          diff_out=shots / f"{r.target}.diff.png")
-            r.visual = cmp.to_dict()
-            p.log(f"[visual] {r.target} vs {ref_name}: SSIM {cmp.ssim} {'ok' if cmp.passed else 'DIVERGENTE'}")
+            for shot in r.screens:
+                base = ref_shots.get(shot.key)
+                if base is None:
+                    continue
+                cmp = compare(shots / base.file, shots / shot.file, p.m.test.mask, p.m.test.ssim_threshold,
+                              diff_out=shots / shot.file.replace(".png", ".diff.png"))
+                shot.visual = cmp.to_dict() | {"locale": shot.locale, "screen": shot.screen}
+                p.log(f"[visual] {r.target} {shot.locale}/{shot.screen} vs {ref_name}: "
+                      f"SSIM {cmp.ssim} {'ok' if cmp.passed else 'DIVERGENTE'}")
+            compared = [s.visual for s in r.screens if s.visual]
+            if compared:
+                # a coluna "visual" e o código de saída olham a pior comparação
+                r.visual = min(compared, key=lambda v: (v["passed"], v["ssim"]))
     return references
 
 
@@ -208,6 +225,7 @@ def test(p: Project, matrix: Matrix, skipped: dict[str, str]) -> Path:
         "skipped": skipped,
         "depends": deps.get("depends", {}),
         "unresolved": deps.get("unresolved", {}),
+        "runtime": deps.get("runtime", []),
     })
     p.log(f"[relatório] {out}")
     return out

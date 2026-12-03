@@ -21,13 +21,26 @@ class Step:
 
 
 @dataclass
+class Shot:
+    locale: str
+    screen: str
+    file: str
+    visual: dict | None = None
+
+    @property
+    def key(self) -> tuple[str, str]:
+        return self.locale, self.screen
+
+
+@dataclass
 class TargetResult:
     target: str
     package: str | None
     steps: list[Step] = field(default_factory=list)
-    screenshot: str | None = None
-    visual: dict | None = None
+    screenshot: str | None = None  # primeira captura (tela inicial no locale padrão)
+    visual: dict | None = None  # pior comparação entre as capturas
     platform: str = "linux"
+    screens: list[Shot] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:

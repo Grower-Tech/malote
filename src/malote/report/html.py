@@ -9,6 +9,25 @@ from jinja2 import Environment, PackageLoader
 STEPS = ["imagem", "pacote", "instalação", "binário", "ldd", "desktop", "smoke", "tela", "visual", "remoção"]
 
 
+def shots_of(r: dict) -> list[dict]:
+    """Capturas de um alvo; results.json antigos só têm `screenshot`."""
+    if r.get("screens"):
+        return r["screens"]
+    if r.get("screenshot"):
+        return [{"locale": "", "screen": "", "file": r["screenshot"], "visual": r.get("visual")}]
+    return []
+
+
+def gallery(results: list[dict], references: dict[str, str]) -> list[dict]:
+    """Agrupa as capturas por (tela, locale) para comparar as distros lado a lado."""
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for r in results:
+        is_ref = r["target"] == references.get(r.get("platform", "linux"))
+        for s in shots_of(r):
+            groups.setdefault((s["screen"], s["locale"]), []).append(s | {"target": r["target"], "is_ref": is_ref})
+    return [{"screen": sc, "locale": loc, "shots": v} for (sc, loc), v in groups.items()]
+
+
 def write(report_dir: Path, data: dict) -> Path:
     report_dir.mkdir(parents=True, exist_ok=True)
     data = data | {"generated": datetime.now().strftime("%Y-%m-%d %H:%M")}
@@ -17,6 +36,8 @@ def write(report_dir: Path, data: dict) -> Path:
         r["by_step"] = {s["name"]: s for s in r["steps"]}
     data["platforms"] = sorted({r.get("platform", "linux") for r in data["results"]})
     data.setdefault("references", {})
+    data.setdefault("runtime", [])
+    data["gallery"] = gallery(data["results"], data["references"])
 
     env = Environment(loader=PackageLoader("malote.report"), autoescape=True)
     present = {s for r in data["results"] for s in r["by_step"]}

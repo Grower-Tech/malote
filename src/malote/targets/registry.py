@@ -13,6 +13,8 @@ class Family:
     list_files: str  # {name}
     # consulta soname -> pacote; None quando o formato aceita soname direto como dependência
     resolve: str | None = None
+    # padrão de soname -> pacote, para bibliotecas abertas com dlopen ({regex} ERE, {glob})
+    resolve_pattern: str | None = None
 
 
 DEBIAN = Family(
@@ -21,18 +23,25 @@ DEBIAN = Family(
     remove="apt-get purge -y {name}",
     list_files="dpkg -L {name}",
     resolve=r"apt-file search -l -x '^/(usr/)?lib/(x86_64-linux-gnu/)?{soname_re}$'",
+    resolve_pattern=r"apt-file search -l -x '^/(usr/)?lib/(x86_64-linux-gnu/)?{regex}$'",
 )
 FEDORA = Family(
     "fedora", "rpm",
     install="dnf install -y {pkg}",
     remove="dnf remove -y {name}",
     list_files="rpm -ql {name}",
+    resolve_pattern=r"dnf -q repoquery --whatprovides '{glob}' --qf '%{{name}}\n'",
 )
 OPENSUSE = Family(
     "opensuse", "rpm",
     install="zypper --non-interactive --no-gpg-checks install --allow-unsigned-rpm {pkg}",
     remove="zypper --non-interactive remove {name}",
     list_files="rpm -ql {name}",
+    # a saída do zypper é uma tabela "S | Name | Summary | Type": pega a coluna Name
+    resolve_pattern=(
+        "zypper -q --no-refresh search --provides -t package '{glob}'"
+        " | awk -F'|' 'NF >= 4 && $2 !~ /Name/ {{ gsub(/ /, \"\", $2); print $2 }}'"
+    ),
 )
 ARCH = Family(
     "arch", "archlinux",
@@ -40,6 +49,7 @@ ARCH = Family(
     remove="pacman -Rns --noconfirm {name}",
     list_files="pacman -Qlq {name}",
     resolve="pacman -Fq usr/lib/{soname}",
+    resolve_pattern="pacman -Fqx '^usr/lib/{regex}$'",
 )
 ALPINE = Family(
     "alpine", "apk",
